@@ -90,6 +90,8 @@
    if(saved)configure(saved.origin,saved.token);
  }catch{credentials=null}
  async function add(anchor,action,instruction='',parent='',local=''){
+   // A local prompt must never start sending when credentials become available.
+   const draft=!credentials&&!local&&(action==='ask'||action==='draw');
    if(!anchor?.selection?.trim())throw Error('请重新选择原文。');
    if(anchor.selection.length>12000||instruction.length>1500)throw Error('选区限 12,000 字符，补充指令限 1,500 字符。请缩短后再试。');
    if(/data:[^\s,]*;base64,/i.test(anchor.selection))throw Error('选区含附件，请只选择正文或公式。');
@@ -103,13 +105,15 @@
    const prior=await tx(true,(s,r,ok)=>{
      const q=s.index('same').getAll(sig);
      q.onsuccess=()=>{
-       const prev=q.result.find(v=>busy(v)||now-v.created<2200||parent&&action==='expand'||v.state==='failed'&&v.retryable!==false);
+       const prev=q.result.find(v=>draft?v.state==='draft':
+         v.state!=='draft'&&(busy(v)||now-v.created<2200||parent&&action==='expand'||v.state==='failed'&&v.retryable!==false));
        if(prev){ok(prev);return}
+       if(draft)t.state='draft';
        if(local){t.state='done';t.unread=true;r.put({text:local},t.id)}
        s.add(t);
      };
    });
-   if(!prior&&!local)enqueue(t);
+   if(!prior&&!local&&!draft)enqueue(t);
    notify();return (prior||t).id;
  }
  function enqueue(t){waiting.push({t,auth:credentials});pump()}
@@ -171,7 +175,7 @@
  }
  async function retry(id){
    const t=await update(id,(x,r)=>{
-     if(x.state!=='failed'||x.retryable===false)return false;
+     if(x.state!=='failed'&&!(x.state==='draft'&&credentials)||x.retryable===false)return false;
      if(unstable.has(id)){r.put(unstable.get(id),id);x.state='done';x.unread=true;return}
      Object.assign(x,{state:'queued',error:'',unread:false,owner:worker,at:Date.now()});
    });
@@ -198,7 +202,7 @@
  });
  window.addEventListener('pageshow',async e=>{if(e.persisted){stopped=false;await hold();await recover();notify()}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden&&db&&!stopped)recover().catch(errorOut)});
- window.ReaderQueue=Object.freeze({add,retry,mark,remove,list,configure,result:id=>unstable.get(id)||get(id,true),
+ window.ReaderQueue=Object.freeze({add,retry,mark,remove,list,configure,task:id=>get(id),result:id=>unstable.get(id)||get(id,true),
    get error(){return error},get connected(){return !!credentials},
    get origin(){try{return credentials?.origin||localStorage.getItem(prefix+'-origin')||''}catch{return ''}}});
 })();

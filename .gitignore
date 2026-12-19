@@ -38,3 +38,12 @@
 !/tests/integration.py
 !/tests/mock.mjs
 !/tests/regression.py
+!/docs/ipa-data.js
+!/docs/math-bold-italic.woff
+!/docs/math-bold.woff
+!/docs/math-italic.woff
+!/docs/math-regular.woff
+!/docs/pdf-data.js
+!/docs/rhyme-data.js
+!/tests/sw-speed.test.mjs
+!/tests/folder-backup.test.mjs

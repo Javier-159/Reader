@@ -54,7 +54,7 @@
  let tasks=[],selection=null,rect=null,view='list',detailId='',updateSequence=0;
  let lastPointer=null,selectionDelay,autoEnabled=false,autoTimer,submitting=false;
  const labels={ask:'提问',draw:'画图',expand:'展开推导',polish:'润色',quiz:'理解题',hint:'答题提示'};
- const states={queued:'排队中',running:'处理中',failed:'失败',done:'已完成'};
+ const states={draft:'本机草稿',queued:'排队中',running:'处理中',failed:'失败',done:'已完成'};
  const active=t=>t.state==='queued'||t.state==='running';
  const date=v=>new Date(v).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
  function mount(){
@@ -142,8 +142,12 @@
    const a=selection;if(!A.current(a))throw Error('选区已变化，请重新选择。');
    submitting=true;
    try{
-     await q.add(a,action,input.value.trim());
-     if(selection===a){hideBar();getSelection()?.removeAllRanges();const tools=doc.getElementById('lyxFormulaSelection');if(tools)tools.hidden=true}
+     const manual=!q.connected&&(action==='ask'||action==='draw');
+     const id=await q.add(a,action,input.value.trim());
+     if(selection===a){
+       hideBar();getSelection()?.removeAllRanges();const tools=doc.getElementById('lyxFormulaSelection');if(tools)tools.hidden=true;
+       if(manual)await detail(id,await q.task(id));
+     }
    }finally{submitting=false}
  }
  function close(){
@@ -213,13 +217,34 @@
      row(btn('本地资料与旧记录',()=>{close();window.Reader288?.sidebar('')},'outline'))));
  }
  function block(title,child){return box('field',el('h3','',title),child)}
- async function detail(id){
-   const t=tasks.find(x=>x.id===id);if(!t){openList();return}
+ function promptDraft(t){
+   const draw=t.action==='draw',prompt=el('textarea');
+   const request=draw?'请根据下面的选区绘制一张清晰、准确的示意图，尽量少用文字。':
+     '请用中文解释下面的选区。优先给出思路和必要的前置知识，除非另有要求，省略冗长推导。';
+   prompt.value=[request,t.instruction&&'补充要求\n'+t.instruction,'原文选区\n'+t.anchor.selection].filter(Boolean).join('\n\n');
+   prompt.readOnly=true;prompt.rows=8;prompt.setAttribute('aria-label','待复制内容');
+   const copy=btn(draw?'复制画图指令':'复制问题',async n=>{
+     try{await navigator.clipboard.writeText(prompt.value);n.textContent='已复制'}
+     catch{prompt.focus();prompt.select();report('已选中内容，请按 Ctrl+C 或使用系统复制功能。')}
+   },'primary');
+   const open=btn('打开 ChatGPT',()=>window.open('https://chatgpt.com/','_blank','noopener,noreferrer'),'outline');
+   const draft=box('field',el('h3','','在 ChatGPT 中使用'),
+     sub('草稿只保存在本机。复制后请到 ChatGPT 粘贴并发送，回答留在 ChatGPT。'),
+     prompt,box('actions',copy,open));
+   if(q.connected)draft.append(btn('通过已连接的 API 发送（单独计费）',async()=>{
+     await q.retry(t.id);openList();
+   },'outline'));
+   return draft;
+ }
+ async function detail(id,saved){
+   const t=saved||tasks.find(x=>x.id===id);if(!t){openList();return}
    const a=t.anchor;
    frame('detail',t.local?'本地理解题':labels[t.action]);detailId=id;
    const body=box('main',meta(t),el('h2','',a.title),row(el('span','sub space',a.section),btn('定位原文',async()=>{
       await A.locate(a);report('');panel.classList.remove('wide');if(innerWidth<760)close();
-   },'chip','pin')),block(t.action==='polish'?'原文':'原选区',el('div','source',a.selection)),
+   },'chip','pin')));
+   if(t.state==='draft')body.append(promptDraft(t));
+   else body.append(block(t.action==='polish'?'原文':'原选区',el('div','source',a.selection)),
      block('本次指令',el('p','',t.instruction||'未补充指令')));
    page.append(body);
    if(active(t)){
@@ -227,7 +252,7 @@
    }
    if(t.unread)await q.mark(t.id);
    if(detailId!==id)return;
-   const response=await q.result(t.id);if(detailId!==id)return;
+   const response=t.state==='draft'?null:await q.result(t.id);if(detailId!==id)return;
    if(t.state==='failed'){
      body.append(box('warn',t.error||'任务未完成。'));
      if(t.retryable!==false)body.append(box('actions',btn('手动重试',async()=>{await q.retry(id);openList()},'primary'),btn('设置服务',settings,'outline')));

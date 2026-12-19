@@ -157,8 +157,6 @@
     const action = get('readerInspectBackup');
     if (!panel || !action || !window.readerExternalStorage?.reviewCopy) return false;
     if (get('readerAuditOpen')) return true;
-    const guide = get('odGuide');
-    if (guide) guide.textContent = '在 D 盘新建并选择 D:\\Reader-Web 专用文件夹。请在系统窗口核对盘符，避开旧版工作目录。仅新增副本，保留旧文件。';
     const button = node('button', '核对迁移');
     button.id = 'readerAuditOpen';
     button.type = 'button';

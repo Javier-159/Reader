@@ -15,6 +15,12 @@
 | 文件夹 | 浏览器私有目录代替 Windows 选择器，真实写入、回读并验证同名冲突不会改写旧文件。 |
 | 后台 10 个测试 | 校验来源、口令、动作、长度、提示类型、大图分块、加密缓存、跨请求并发、失败重试、每分钟与每天的总限额和出图上限。 |
 
+## 12 月 19 日补充
+
+- Node 内存模拟测试覆盖选择父目录、新建或使用已有子目录、直接选择子目录、同名文件、取消、拒绝、空书架、定时触发与恢复授权。Windows 实际选盘和授权仍需在本机完成。
+- 离线缓存测试覆盖首次加载、原缓存迁移、新版资源不完整时继续使用原版、标签页关闭后更新及损坏资源修复。
+- 在浏览器中用示例公式检查了本机提问草稿和编辑入口。未使用真实账户发送任何请求。
+
 ## 尚需线上验收
 
 - 没有以本地测试代替 GitHub 实际建库、Pages 发布、Cloudflare 正式部署或 OpenAI 模型调用。提示与画图的实测只验证请求路径、指令控制和结果展示。真实模型的回答质量、图片符号准确度、耗时及费用均需另测。
@@ -27,7 +33,7 @@
 
 ~~~sh
 python release.py --check
-node --test backend/service.test.mjs
+node --test backend/service.test.mjs tests/sw-speed.test.mjs tests/folder-backup.test.mjs
 python tests/regression.py
 python tests/integration.py
 ~~~
