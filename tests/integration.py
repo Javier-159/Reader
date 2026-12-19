@@ -68,6 +68,8 @@ async def run():
             await pg.evaluate('readerStartup.afterShelf(()=>true)')
             await button('打开阅读任务')
             await button('设置')
+            if not await h.locator('details.personalApi > summary').is_visible():
+                await h.locator('details.moreSettings > summary').click()
             if not await h.get_by_label('后台域名').is_visible():
                 await h.locator('details.personalApi > summary').click()
             await h.get_by_label('后台域名').fill(MOCK)
@@ -187,6 +189,8 @@ async def run():
             await button('收起副窗口')
             await button('打开阅读任务')
             await button('设置')
+            if not await h.locator('details.personalApi > summary').is_visible():
+                await h.locator('details.moreSettings > summary').click()
             await button('开启本次伴读')
             await button('收起副窗口')
             await h.locator('#dock.dot:not(.active)').wait_for()

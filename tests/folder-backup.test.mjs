@@ -113,3 +113,68 @@ await check('automatic backup after interval, no write without permission, manua
   await api.resume();assert.equal(api.status().ready,true,api.status().message);
   assert.equal(dir.writes,3);
 });
+
+// Recovery uses only the already authorized directory, with no automatic permission prompt.
+const key='reader:web-copy:v1:Reader-Web';
+const name=(i,archive=false,books=64)=>'Reader-'+(archive?'Archive-':'')+'202612'+String(i).padStart(2,'0')+'-100000-'+books+'books-revision-'+i+'.readerdata';
+const put=(dir,n,bytes='test')=>{const f=new File([bytes],n);dir.files.set(n,f);return {name:n,size:f.size,modified:f.lastModified}};
+const filenames=res=>Array.from(res.files,f=>f.name);
+async function mock(){
+ const {api,dir,prefs}=await setup();
+ const p={folder:dir,id:'binding',path:'Reader-Web',period:1};
+ prefs.set(key,p);
+ const calls={opened:[],queries:[],prompts:[],creates:[],listed:0};
+ dir.keys=async function*(){calls.listed++;yield* dir.files.keys();yield* dir.dirs.keys()};
+ let access='granted';
+ dir.queryPermission=async opt=>{calls.queries.push(opt.mode);return access};
+ dir.requestPermission=async opt=>{calls.prompts.push(opt.mode);return access='granted'};
+ const handle=dir.getFileHandle.bind(dir);
+ dir.getFileHandle=async (n,opts)=>{calls.opened.push(n);if(opts.create!==false)calls.creates.push(n);return handle(n,opts)};
+ return {api,dir,prefs,p,calls,expire:()=>{access='prompt'}};
+}
+await check('last and original receipts before latest, max six, no writes or prompts',async()=>{
+ const {api,dir,p,calls}=await mock();
+ p.last=put(dir,name(1));p.original=put(dir,name(2,true));
+ for(let i=3;i<=14;i++)put(dir,name(i));
+ put(dir,name(8,true));
+ const r=await api.recoveryCandidates();
+ assert.deepEqual(filenames(r),[name(1),name(2,true),name(14),name(13),name(12),name(11)]);
+ assert.deepEqual(calls.opened,filenames(r));assert.deepEqual(calls.queries,['read']);
+ assert.deepEqual(calls.prompts,[]);assert.deepEqual(calls.creates,[]);assert.equal(dir.writes,0);assert.ok(r.status);
+});
+await check('no opening unrelated names, nested folders, forged receipts, empty or altered snapshots',async()=>{
+ const {api,dir,p,calls}=await mock();
+ put(dir,'personal.readerdata');put(dir,'Reader-Desk.readerdata');put(dir,'Reader-20261119-111111-84books-rev2.txt');
+ put(dir,'Reader-20261119-111111-85books-rev2.readerdata.bak');
+ p.last=put(dir,'../Reader-20261111-111111-64books-no.readerdata');
+ p.original=put(dir,name(1,true));p.original.size++;
+ dir.dirs.set('Other',directory('Other'));
+ put(dir,name(3),'');put(dir,name(2));put(dir,name(4,true));
+ assert.deepEqual(filenames(await api.recoveryCandidates()),[name(4,true),name(2)]);
+ assert.deepEqual(calls.opened,[name(1,true),name(4,true),name(3),name(2)]);
+ assert.deepEqual(calls.creates,[]);assert.equal(dir.writes,0);
+});
+await check('read-only grant via button only, no directory listing until requested',async()=>{
+ const {api,dir,calls,expire}=await mock();
+ put(dir,name(9));expire();
+ const r=await api.recoveryCandidates();
+ assert.equal(r.files.length,0);assert.match(r.status,/授权/);
+ assert.deepEqual(calls.prompts,[]);assert.equal(calls.listed,0);
+ assert.equal(await api.allowRecoveryRead(),true);assert.deepEqual(calls.prompts,['read']);assert.equal(calls.listed,0);
+ assert.deepEqual(filenames(await api.recoveryCandidates()),[name(9)]);
+ assert.equal(dir.writes,0);
+});
+await check('unbound or unrelated folder is never listed, opened or prompted',async()=>{
+ const {api,dir,prefs,calls}=await mock();
+ dir.name='reader';
+ assert.equal((await api.recoveryCandidates()).files.length,0);assert.equal(await api.allowRecoveryRead(),false);
+ prefs.clear();assert.equal((await api.recoveryCandidates()).files.length,0);assert.equal(await api.allowRecoveryRead(),false);
+ assert.equal(calls.listed,0);assert.deepEqual(calls.prompts,[]);assert.deepEqual(calls.queries,[]);
+});
+await check('old archive without a receipt before newer snapshots, changed binding aborts',async()=>{
+ const {api,dir,prefs}=await mock();
+ put(dir,name(1,true));for(let i=3;i<=12;i++)put(dir,name(i));
+ assert.deepEqual(filenames(await api.recoveryCandidates()),[name(1,true),name(12),name(11),name(10),name(9),name(8)]);
+ dir.keys=async function*(){yield name(1,true);prefs.clear()};
+ assert.equal((await api.recoveryCandidates()).files.length,0);
+});

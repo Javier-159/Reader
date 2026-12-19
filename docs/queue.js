@@ -119,6 +119,7 @@
    if(!anchor?.selection?.trim())throw Error('请重新选择原文。');
    if(anchor.selection.length>12000||instruction.length>1500)throw Error('选区限 12,000 字符，补充指令限 1,500 字符。请缩短后再试。');
    if(/data:[^\s,]*;base64,/i.test(anchor.selection))throw Error('选区含附件，请只选择正文或公式。');
+   if(/github_pat_|gh[pousr]_[A-Za-z0-9]{20}|sk-[A-Za-z0-9_-]{20}/i.test(anchor.selection+'\n'+instruction))throw Error('文字疑似包含密钥，未保存或发送。');
    await ready;
    if(!db||stopped)throw Error(error||'未能保存任务，请刷新后再试。');
    const {bookId,sectionId,start,end,selection}=anchor;

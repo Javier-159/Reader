@@ -437,7 +437,7 @@
     const reset=()=>{run++;plan=null;sources=[];list.replaceChildren();lock(false);};
     dialog.oncancel=e=>{if(writing)e.preventDefault();};
     dialog.onclose=reset;close.onclick=()=>dialog.close();
-    async function scan(files) {
+    async function scan(files, restoredFile) {
       if (busy || writing) return;
       const job=++run;
       lock(true);apply.hidden=true;summary.textContent='正在核对本机书架…';
@@ -461,6 +461,13 @@
         if(job!==run)return;
         save.hidden=!(await store.lastRepairCopy());
         if(job!==run)return;
+        if (restoredFile) {
+          try {
+            const rows=await store.profileVersions(restoredFile);
+            if(job!==run)return;
+            add('刚才的书架存档 · ',rows);
+          } catch {problems.push('刚才的书架存档无法再读取，可选原文件重试。')}
+        }
         if (files) {
           for(const f of files) {
             tell('正在本机检查 '+f.name+' 及历史版本…');
@@ -471,6 +478,19 @@
         } else {
           try{const rows=await window.readerCoverRepair.local();if(job!==run)return;add('本机 · ',rows);}catch(e){problems.push(e.message);}
           try{const blob=await store.profileArchive();if(blob?.size){const rows=await store.profileVersions(blob);if(job!==run)return;add('网页快照 · ',rows);}}catch(e){problems.push(e.message);}
+          try{
+            const found=await window.readerFolderBackup?.recoveryCandidates();
+            if(job!==run)return;
+            if(found?.status&&!found.files.length&&window.readerFolderBackup?.status().connected)problems.push(found.status);
+            // The newest copy and one earlier generation are normally sufficient.
+            // Avoid materializing a whole directory of images at once.
+            for(const f of (found?.files||[]).slice(0,2)){
+              if(restoredFile?.name===f.name&&restoredFile.size===f.size&&restoredFile.lastModified===f.lastModified)continue;
+              tell('正在检查 Reader-Web 中的 '+f.name+'…');
+              try{const rows=await store.profileVersions(f);if(job!==run)return;add(f.name+' · ',rows)}
+              catch{problems.push(f.name+' 未能读取。')}
+            }
+          }catch{problems.push('暂时无法读取已有备份文件夹。')}
         }
         if(job!==run)return;
         result.textContent=problems.join('\n');draw();
@@ -478,11 +498,13 @@
         if(job===run){plan=null;apply.hidden=true;summary.textContent='未完成检查';tell(e.message);}
       } finally {if(job===run)lock(false);}
     }
-    function open() {
+    function open(restoredFile) {
       if (dialog.open)return;
-      reset();dialog.showModal();void scan();
+      reset();dialog.showModal();void scan(null,restoredFile);
     }
-    start.onclick=open;
+    start.onclick=()=>open();
+    // Offer the same local file again without persisting a new directory grant.
+    window.readerCheckRecoveredProfile=file=>open(file instanceof Blob?file:null);
     function route() {
       if (location.hash!=='#repair')return;
       history.replaceState(history.state,'',location.pathname+location.search); open();

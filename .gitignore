@@ -53,3 +53,6 @@
 !/tests/ask-flow.test.mjs
 !/tests/profile-repair.test.mjs
 !/tests/archive-repair.test.mjs
+!/docs/shelf-recovery.js
+!/tests/boot-shelf.test.mjs
+!/tests/shelf-recovery.test.mjs

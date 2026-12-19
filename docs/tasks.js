@@ -10,6 +10,8 @@
  const row=(...children)=>box('row',...children),space=()=>box('space'),sub=t=>el('p','muted',t);
  const field=(label,input)=>{const l=el('label','field');l.append(el('h3','',label),input);return l};
  const paths={
+   send:'M12 20V4m-7 7 7-7 7 7',
+   spark:'M10 3c1.5 6.3 3.3 8 9 9-5.7 1.2-7.5 3.1-9 9-1.1-5.9-3-7.8-8-9 5-1 6.9-2.7 8-9ZM19 2v5m-2.5-2.5h5',
    inbox:'M3 6a2 2 0 0 1 2-2h9m6 7v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6M3 13h5l2 3h4l2-3h4M19 2l1.2 3L23 6l-2.8 1L19 10l-1.3-3L15 6l2.7-1Z',
    ask:'M21 11.5a9 9 0 0 1-13.6 7.7L3 21l1.7-4.3A9 9 0 1 1 21 11.5ZM9.5 9a2.5 2.5 0 1 1 3.8 2.1c-1 .6-1.3 1-1.3 2.1M12 16h.01',
    draw:'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2Zm-2 13 5-5 4 4 3-4 6 6M14 8h.1',
@@ -51,13 +53,15 @@
  panel.append(head,page,notice,footer);
  const bar=box(''),input=el('input'),extra=box(''),preview=el('pre'),barAlert=box('warn');
  bar.id='bar';bar.hidden=true;bar.role='toolbar';bar.setAttribute('aria-label','选区操作');
- input.placeholder='补充指令（可选）';input.maxLength=1500;input.setAttribute('aria-label','补充指令');input.autocomplete='off';
+ input.placeholder='想问什么？留空解释选段';input.maxLength=1500;input.setAttribute('aria-label','补充指令');input.autocomplete='off';
  extra.id='extra';extra.hidden=true;barAlert.hidden=true;
  const more=btn('核对选区与润色',()=>{extra.hidden=!extra.hidden;position()},'','more',true);
  extra.append(preview,row(btn('润色对比',()=>submit('polish'),'outline'),space(),btn('取消',hideBar)));
  const latex=el('code','formula');latex.hidden=true;
  const draw=btn('画图',()=>submit('draw'),'','draw');
- bar.append(latex,row(input,btn('提问',()=>submit('ask'),'primary','ask'),draw,more),extra,barAlert);
+ const quick=(caption,text)=>btn(caption,()=>{input.value=text;input.focus();input.select()},'quick');
+ const ideas=box('row ideas',quick('讲思路','这段的核心思路是什么？'),quick('补基础','看懂这段需要哪些前置知识？'),quick('展开推导','请逐步推导，解释每一步的依据。'),space(),draw,more);
+ bar.append(latex,box('row composer',icon('spark'),input,btn('提问',()=>submit('ask'),'primary send','send')),ideas,extra,barAlert);
  shadow.append(style,dock,signal,panel,bar);
  let tasks=[],selection=null,rect=null,view='list',detailId='',updateSequence=0;
  let lastPointer=null,selectionDelay,autoEnabled=false,autoTimer,submitting=false;
@@ -156,8 +160,7 @@
        const task=await q.task(id);
        if(!task)return;
        if(task.state==='draft'){
-         if(panel.hidden)showSignal('已留在本机，尚未发送',btn('连接 AI',()=>settings(id)));
-         else await detail(id,task);
+         if(action==='ask'){tasks=await q.list();settings(id,true)}else await detail(id,task);
        }else if(active(task)){
          if(panel.hidden)showSignal('已加入任务，完成后亮红点');
        }else if(panel.hidden)showSignal(task.state==='failed'?'未能完成，请查看任务':'任务已有结果',btn('查看',()=>detail(id,task)));
@@ -168,16 +171,15 @@
    panel.hidden=true;dock.hidden=false;page.replaceChildren();view='list';detailId='';report('');
  }
  function frame(mode,title,back=openList){
-   view=mode;detailId='';panel.hidden=false;dock.hidden=true;hideBar();clearSignal();report('');
+   panel.dataset.view=mode;view=mode;detailId='';panel.hidden=false;dock.hidden=true;hideBar();clearSignal();report('');
    const h=el('strong','space',title);
-   if(mode==='list')h.prepend(icon('inbox'));
+   if(mode==='list')h.prepend(icon('spark'));
    head.replaceChildren(...(mode==='list'?[]:[btn('返回任务列表',back,'back','back',true)]),h,
-      btn('调整宽度',()=>panel.classList.toggle('wide'),'','wide',true),
+      ...(mode==='settings'?[]:[btn('调整宽度',()=>panel.classList.toggle('wide'),'','wide',true)]),
       ...(mode==='settings'?[]:[btn('设置',settings,'','settings',true)]),btn('收起副窗口',close,'','close',true));
    page.replaceChildren();page.scrollTop=0;
-   footer.hidden=mode==='settings';
-   footer.replaceChildren(...(q.connected?[[q.providerLabel||'个人后台',q.billing].filter(Boolean).join(' · ')]:[btn('连接 AI 服务',settings),' · 待发送任务仅存在本机']),el('br'),
-     '收起副窗口后可继续阅读。任务完成会亮红点，请保持网页打开。');
+   footer.hidden=mode!=='list';footer.replaceChildren();
+   if(mode==='list')compose();
    updateDock();
    if(q.error)report(q.error);
  }
@@ -186,15 +188,38 @@
    return box('row meta '+t.state,el('b',t.unread?'unread':'',t.local?'本地理解题':labels[t.action]),el('span','',status),space(),el('span','',date(t.created)));
  }
  function excerpt(a){return [a.title,a.section].filter(Boolean).join(' / ')}
- function openList(){frame('list','阅读任务');renderList()}
+ let draftQuestion='';
+ function compose(){
+   const question=el('textarea','askInput');question.rows=2;question.maxLength=1500;
+   question.setAttribute('aria-label','直接提问');question.placeholder='输入问题，或在正文中选一段…';question.value=draftQuestion;
+   question.oninput=()=>{draftQuestion=question.value};
+   const action=btn('发送问题',async()=>{
+     const value=question.value.trim();
+     if(!value){question.focus();return}
+     if(/github_pat_|gh[pousr]_[A-Za-z0-9]{20}|sk-[A-Za-z0-9_-]{20}/i.test(value)){
+       question.value=draftQuestion='';throw Error('请在连接设置中填写令牌。');
+     }
+     const id=await q.add({selection:value,standalone:true,title:'直接提问'},'ask');
+     question.value=draftQuestion='';
+     const t=await q.task(id);
+     if(!question.isConnected)return;
+     if(t?.state==='draft'){tasks=await q.list();settings(id,true)}
+     else if(active(t)){close();showSignal('已加入队列，回答后亮红点')}
+     else if(t)await detail(id,t);
+   },'primary send','send',true);
+   question.onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();action.click()}};
+   const state=q.connected?el('span','online',q.textOnly?'私人问答已连接':'已连接个人后台'):btn('连接问答',()=>settings(),'connectLink');
+   footer.append(box('write',question,box('row',state,space(),action)));
+ }
+ function openList(){frame('list','阅读问答');renderList()}
  function renderList(){
    const top=page.scrollTop,rows=tasks.map(t=>{
      const n=btn(labels[t.action]+' · '+excerpt(t.anchor),()=>detail(t.id),'item');n.dataset.task=t.id;n.dataset.state=t.state;n.dataset.action=t.action;
      n.replaceChildren(meta(t),el('span','excerpt',t.instruction||t.anchor.selection),el('span','sub ellipsis',excerpt(t.anchor)));return n;
    });
-   if(!rows.length)rows.push(box('empty',icon('book'),el('h2','','读到哪里，问到哪里'),el('p','','选中正文或单击公式，点「提问」或「画图」。跨段落时可先开启「跨句／跨段选择」。')));
+   if(!rows.length)rows.push(box('empty',icon('book'),el('h2','','想问哪一步？'),el('p','','选中正文或公式，或直接在下方提问。'),el('p','','你可以继续阅读，回答好了会亮红点。')));
    const newest=tasks.filter(t=>t.unread&&t.state==='done').sort((a,b)=>b.at-a.at);
-   const summary=newest.length?btn('查看未读 · '+newest.length,()=>detail(newest[0].id),'latest'):el('span','sub',tasks.length+' 条任务');
+   const summary=newest.length?btn('查看未读 · '+newest.length,()=>detail(newest[0].id),'latest'):el('span','sub',tasks.length?tasks.length+' 条记录':'暂无提问');
    page.replaceChildren(box('nav',summary,
      ...autoEnabled?[btn('暂停伴读',pauseAuto)]:[],btn('问我一题',quiz,'','book')),...rows);
    page.scrollTop=top;
@@ -215,6 +240,7 @@
  async function refresh(){
    const n=++updateSequence,rows=await q.list();if(n!==updateSequence)return;
    tasks=rows;
+   draw.hidden=!q.connected||q.textOnly;
    draw.setAttribute('aria-disabled',String(q.textOnly));
    draw.title=q.textOnly?'当前服务只支持文字和公式':'根据选区画图';
    updateDock();
@@ -237,14 +263,19 @@
  refresh().catch(e=>report(e.message));
  let suggestedPull='';
  function providerSlot(){return shadow.getElementById('readerProviderSlot')}
- function settings(requested){
+ function settings(requested,askNow=false){
    const selected=typeof requested==='string'?requested:detailId;
-   frame('settings','阅读助手设置');
+   const pending=askNow===true&&selected&&tasks.find(t=>t.id===selected&&t.state==='draft'&&t.action==='ask');
+   frame('settings',q.connected?'问答设置':'连接问答');
    const slot=box('');slot.id='readerProviderSlot';
-   const complete=async()=>{
+   const complete=async(sendNow=false)=>{
      if(!slot.isConnected)return;
      const task=selected&&await q.task(selected);
      if(!slot.isConnected)return;
+     if(sendNow===true&&pending&&task?.id===pending.id&&task.state==='draft'&&task.action==='ask'&&q.textOnly){
+       if(!await q.retry(task.id))throw Error('问题已变动，请在问答列表查看。');
+       close();showSignal('已加入队列，回答后亮红点');return;
+     }
      if(task?.state==='draft'||task?.state==='failed')await detail(task.id,task);
      else openList();
    };
@@ -261,18 +292,24 @@
        q.configure(address.value.trim(),token.value.trim());
        window.dispatchEvent(new Event('reader-personal-api-configured'));return complete();
      },'primary'),...(q.providerLabel?[]:[btn('断开连接',()=>{q.configure('','');pauseAuto();openList()},'outline')]))));
-   page.append(box('main',slot,api,
-     sub('保存设置不会发出已存的问题。请打开待发送任务，确认选区后再发送。'),
-     box('rule'),el('h3','','伴读'),sub('开启后，本机按当前可见内容为每小节准备一道理解题，只显示未读点。题目留在副窗口，点击提示或提交作答才发送所示内容。关闭页面后自动暂停。'),
-     row(btn(autoEnabled?'暂停伴读':'开启本次伴读',()=>{if(autoEnabled)pauseAuto();else{autoEnabled=true;scheduleQuiz()}settings()},'outline')),
-     box('rule'),el('h3','','隐私与存储'),
-     sub('仅向后台发送所选文字、指令、动作和随机请求编号。书名、位置、其他任务和原书保留在本机。'),
-     sub('任务历史单独保存在当前浏览器。书架完整备份包括已插入的图片，未插入的结果与任务列表不在其中。'),
-     row(btn('本地资料与旧记录',()=>{close();window.Reader288?.sidebar('')},'outline'))));
-   window.dispatchEvent(new CustomEvent('reader-provider-mount',{detail:{slot,complete,suggestedPull,report:message=>{if(slot.isConnected)report(message)}}}));
+   const more=el('details','moreSettings');
+   more.append(el('summary','','更多设置'),box('field',
+     row(el('h3','space','伴读小测'),btn(autoEnabled?'暂停伴读':'开启本次伴读',()=>{if(autoEnabled)pauseAuto();else{autoEnabled=true;scheduleQuiz()}settings()},'outline')),
+     sub('在本机生成简短理解题，点提示或提交作答时才发送相应内容。'),
+     api,btn('本地资料与旧记录',()=>{close();window.Reader288?.sidebar('')},'outline'),
+     sub('本机记录保存在当前浏览器。删除本机记录不会清除 GitHub 的评论、文件和历史。')));
+   if(q.connected&&!q.providerLabel){more.open=true;api.open=true}
+   const main=box('main setup');
+   if(pending){
+     const question=box('pendingQuote',el('span','',pending.instruction||pending.anchor.selection));
+     if(pending.instruction)question.append(el('small','',pending.anchor.selection));
+     main.append(question);
+   }
+   main.append(slot,more);page.append(main);
+   window.dispatchEvent(new CustomEvent('reader-provider-mount',{detail:{slot,complete,suggestedPull,pending:!!pending,report:message=>{if(slot.isConnected)report(message)}}}));
    if(!slot.hasChildNodes()){
-     api.open=true;
-     const watch=new MutationObserver(()=>{if(slot.hasChildNodes()){api.open=false;watch.disconnect()}});
+     api.open=true;more.open=true;
+     const watch=new MutationObserver(()=>{if(slot.hasChildNodes()){api.open=false;more.open=false;watch.disconnect()}});
      watch.observe(slot,{childList:true});
    }
  }
@@ -282,29 +319,33 @@
    if(q.textOnly&&t.action==='draw')return box('draftCard field',el('h3','','画图任务尚未发送'),
      sub('当前服务只支持文字和公式。请连接支持画图的服务后再发送。'),
      row(btn('设置服务',()=>settings(t.id),'outline')));
-   const note=connected?[q.providerLabel||'个人后台',q.billing,'点发送后可继续阅读，完成后会亮红点。'].filter(Boolean).join(' · '):
-     '还没有连接 AI 服务。选区和问题已保留在本机，连接后请手动发送。';
+   const note=connected?'发送后可以继续阅读，回答好了会亮红点。':'问题已留在本机，连接后可以发送。';
    const send=async()=>{
      if(!await q.retry(t.id))throw Error('任务状态已变化，请返回列表查看。');
      if(detailId===t.id){close();showSignal('已加入任务，完成后亮红点')}
    };
    return box('draftCard field',el('h3','','等待发送'),sub(note),
      row(connected?btn(t.action==='ask'?'发送这条问题':'发送这条任务',send,'primary'):
-       btn('连接 AI 服务',()=>settings(t.id),'primary')));
+       btn('连接问答',()=>settings(t.id,true),'primary')));
  }
  async function detail(id,saved){
    const t=saved||tasks.find(x=>x.id===id);if(!t){openList();return}
    const a=t.anchor;
    frame('detail',t.local?'本地理解题':labels[t.action]);detailId=id;
-   const body=box('main',meta(t),el('h2','',a.title),row(el('span','sub space',a.section),btn('定位原文',async()=>{
-      await A.locate(a);report('');panel.classList.remove('wide');if(innerWidth<760)close();
-   },'chip','pin')));
-   const source=block(t.action==='polish'?'原文':'原选区',el('div','source',a.selection));
-   if(t.state==='done'&&t.action!=='polish'){
-     const folded=el('details','original');folded.append(el('summary','','查看原选区'),source);
-     body.append(folded);
-   }else body.append(source);
-   if(t.instruction)body.append(block('本次指令',el('p','',t.instruction)));
+   const body=box('main questionView',meta(t));
+   if(a.standalone)body.append(el('h2','questionTitle',a.selection));
+   else{
+     const original=el('div','source',a.selection);
+     const locate=btn('定位原文',async()=>{
+       await A.locate(a);report('');panel.classList.remove('wide');if(innerWidth<760)close();
+     },'chip','pin');
+     body.append(row(el('span','sub space ellipsis',excerpt(a)),locate));
+     if(t.instruction)body.append(el('h2','questionTitle',t.instruction));
+     if(t.state==='done'&&t.action!=='polish'){
+       const folded=el('details','original');folded.append(el('summary','','查看原选区'),original);
+       body.append(folded);
+     }else body.append(original);
+   }
    if(t.state==='draft')body.append(promptDraft(t));
    page.append(body);
    if(active(t)){
@@ -364,7 +405,7 @@
    }
    // A collapsing panel or failure to load the answer must not consume the badge.
    if(t.unread&&body.isConnected&&!panel.hidden&&!host.hidden&&!doc.hidden&&(response||t.state==='failed'))await q.mark(t.id);
-   body.append(box('rule'),row(sub('仅删除本机任务，已插入的内容会保留。'),space(),btn('删除记录',n=>{
+   body.append(box('row removeRow',space(),btn('删除本机记录',n=>{
      n.replaceWith(btn('确认删除',async()=>{await q.remove(id);openList()},'outline'));
    })));
  }

@@ -7,15 +7,16 @@ const code=readFileSync(new URL('../docs/provider.js',import.meta.url),'utf8');
 const address='https://github.com/owner/sample/pull/5',token='github_pat_'+'x'.repeat(48);
 const ask={id:crypto.randomUUID(),action:'ask',selection:'@nobody <a>\n$α$ \x60\x60\x60',instruction:'解释一下',title:'NOBOOK',notes:'NONOTES'};
 const answer='由 $α$ 可知。\n测试换行。';
-function transport(){
- const user={login:'owner',id:9},repo={id:14,owner:user,full_name:'owner/sample',private:true,visibility:'private',fork:false,default_branch:'main'};
+function transport(name='sample'){
+ const user={login:'owner',id:9},repo={id:14,owner:user,full_name:'owner/'+name,private:true,visibility:'private',fork:false,default_branch:'main'};
  const pr={number:5,id:95,user,body:'<!-- reader:inbox:v1 -->',state:'open',base:{repo,ref:'main'},head:{repo,ref:'reader-questions'}};
  const comments=[],requests=[],signal=new AbortController().signal;
- const base='/repos/owner/sample',path='replies/'+ask.id+'.md';
+ const pulls=[structuredClone(pr)],base='/repos/'+repo.full_name,path='replies/'+ask.id+'.md';
  const fetch=async(url,opts)=>{
    requests.push([url,opts]);const u=new URL(url);
    const response=(body,status=200)=>({ok:status<400,status,json:async()=>body});
    if(u.pathname==='/user')return response(user);
+   if(u.pathname===base+'/pulls')return response(pulls);
    if(u.pathname===base)return response(repo);
    if(u.pathname===base+'/pulls/5')return response(pr);
    if(u.pathname===base+'/issues/5/comments'){
@@ -28,11 +29,43 @@ function transport(){
      path,type:'file',encoding:'base64',content:Buffer.from(answer).toString('base64'),size:Buffer.byteLength(answer)});
    return response({},422);
  };
- const window=new EventTarget();window.ReaderQueue={};
+ const window=new EventTarget();window.ReaderQueue={};window.location={pathname:'/sample/'};
  const context={window,top:window,AbortSignal,AbortController,TextDecoder,atob,fetch,clearTimeout,setTimeout:fn=>setTimeout(fn,0)};
  runInNewContext(code.replace(' const elem=', ' window.openConnection=connect;const elem='),context);
- return {repo,pr,comments,requests,signal,open:(u=address,t=token)=>window.openConnection(u,t,signal)};
+ return {repo,pr,pulls,comments,requests,signal,open:(u=address,t=token)=>window.openConnection(u,t,signal)};
 }
+test('token alone discovers and verifies only the signed-in owner’s project inbox',async()=>{
+ const {open,requests}=transport('sample-Inbox');
+ const {url,provider,cancel}=await open('');
+ assert.equal(url,'https://github.com/owner/sample-Inbox/pull/5');
+ assert.equal(provider.id,'github:14#5');
+ const api='https://api.github.com',base=api+'/repos/owner/sample-Inbox';
+ assert.deepEqual(requests.map(([u])=>u),[api+'/user',
+   base+'/pulls?state=open&head=owner%3Areader-questions&base=main&per_page=2',base,base+'/pulls/5']);
+ for(const [,opts] of requests){
+   assert.equal(opts.method,'GET');assert.equal(opts.headers.Authorization,'Bearer '+token);
+ }
+ cancel();
+});
+test('discovery rejects missing or ambiguous PRs without probing other repositories',async()=>{
+ for(const count of [0,2]){
+   const t=transport('sample-Inbox');
+   if(count===0)t.pulls.length=0;
+   else t.pulls.push({...t.pr,number:6,id:96});
+   await assert.rejects(t.open(''));
+   assert.deepEqual(t.requests.map(([u])=>new URL(u).pathname),['/user','/repos/owner/sample-Inbox/pulls']);
+   assert.ok(t.requests.every(([,opts])=>opts.method==='GET'));
+ }
+});
+test('a discovered PR still requires private repository and designated thread checks',async()=>{
+ for(const change of [t=>t.repo.private=false,t=>t.pr.body='',t=>t.pr.head={...t.pr.head,ref:'other'}]){
+   const t=transport('sample-Inbox');change(t);
+   await assert.rejects(t.open(''));
+   assert.equal(new URL(t.requests.at(-1)[0]).pathname,
+     '/repos/owner/sample-Inbox'+(t.repo.private?'/pulls/5':''));
+   assert.ok(t.requests.every(([,opts])=>opts.method==='GET'));
+ }
+});
 test('private relay submits one fenced JSON comment, only allowed fields, polls answer file via GET',async()=>{
  const {open,comments,requests,signal}=transport();
  const {provider,cancel}=await open();assert.equal(provider.id,'github:14#5');

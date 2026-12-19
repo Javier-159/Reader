@@ -5,6 +5,7 @@
  const q=window.ReaderQueue;
  if(window!==top||window.readerInternalPane||!q)return;
  const label='GitHub 私人问答', api='https://api.github.com';
+ const savedAddress='SidecarRelayAddressV1:'+window.location?.pathname;
  const format=/^https:\/\/github\.com\/([a-z0-9][a-z0-9-]{0,38})\/([a-z0-9_-][a-z0-9_.-]{0,99})\/pull\/([1-9]\d{0,8})\/?$/i;
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
  const actions=new Set(['ask','expand','quiz','hint','polish']);
@@ -30,10 +31,9 @@
    return body;
  }
  async function connect(url,token,setupSignal){
-   const match=format.exec(url);
-   if(!match||match[2].toLowerCase()==='reader')throw Error('请输入独立私有仓库的 PR 网址，不能使用 Reader 发布仓库。');
+   let match=url&&format.exec(url);
+   if(url&&(!match||match[2].toLowerCase()==='reader'))throw Error('请输入独立私有仓库的 PR 网址，不能使用 Reader 发布仓库。');
    if(!/^github_pat_[a-z0-9_]{30,240}$/i.test(token))throw Error('请使用仅授权问答仓库的细粒度令牌。');
-   const [,owner,name,num]=match,slug=owner+'/'+name,base='/repos/'+slug,issue=base+'/issues/'+num+'/comments';
    const lifecycle=new AbortController();
    const cancel=()=>{lifecycle.abort();token=''};
    const active=()=>{if(lifecycle.signal.aborted)throw Error('已断开连接，请重新连接原来的问答仓库。')};
@@ -57,7 +57,21 @@
      try{return await response.json()}catch{throw Error(net)}
    }
    const me=await call('/user',setupSignal);
-   if(!Number.isSafeInteger(me.id)||me.login?.toLowerCase()!==owner.toLowerCase())throw Error(privateOnly);
+   if(!Number.isSafeInteger(me.id)||!/^[a-z0-9][a-z0-9-]{0,38}$/i.test(me.login||''))throw Error(privateOnly);
+   if(!match){
+     // Limit discovery to this Pages project's companion. Never enumerate repositories.
+     const project=window.location?.pathname?.split('/')[1];
+     const manual='未找到唯一的私人问答。请展开「连接选项」核对地址。';
+     if(!/^[a-z0-9_-][a-z0-9_.-]{0,92}$/i.test(project||''))throw Error(manual);
+     const candidate=me.login+'/'+project+'-Inbox';
+     const pulls=await call('/repos/'+candidate+'/pulls?state=open&head='+encodeURIComponent(me.login+':reader-questions')+'&base=main&per_page=2',setupSignal,undefined,true);
+     if(!Array.isArray(pulls)||pulls.length!==1||!Number.isSafeInteger(pulls[0]?.number))throw Error(manual);
+     url='https://github.com/'+candidate+'/pull/'+pulls[0].number;
+     match=format.exec(url);
+     if(!match)throw Error(manual);
+   }
+   const [,owner,name,num]=match,slug=owner+'/'+name,base='/repos/'+slug,issue=base+'/issues/'+num+'/comments';
+   if(me.login.toLowerCase()!==owner.toLowerCase())throw Error(privateOnly);
    let repoId,prId;
    async function validate(signal){
      const repo=await call(base,signal);
@@ -115,49 +129,62 @@
        return {text};
      }
    }
-   return {cancel,provider:{id:'github:'+repoId+'#'+num,label,billing:'仅文字 · 私有仓库',textOnly:true,timeoutMs:1200000,request}};
+   return {url,cancel,provider:{id:'github:'+repoId+'#'+num,label,billing:'仅文字 · 私有仓库',textOnly:true,timeoutMs:1200000,request}};
  }
  const elem=(tag,text,cls)=>{const node=document.createElement(tag);if(cls)node.className=cls;if(text)node.textContent=text;return node};
  const note=text=>elem('p',text,'muted');
  let current=null;
- function mount({slot,complete,report,suggestedPull}){
+ function mount({slot,complete,report,suggestedPull,pending}){
    if(!slot||slot.firstChild)return;
-   const group=elem('div','','field');
-   group.style.gap='12px';slot.append(group);
-   group.append(elem('h2',label));
+   const group=elem('div','','relay');
+   slot.append(group);
    if(q.providerLabel===label&&current){
-     const disconnect=elem('button','断开私人问答','outline');
+     const disconnect=elem('button','断开连接','outline');
      disconnect.type='button';disconnect.onclick=()=>{current.cancel();current=null;q.setProvider(null);complete()};
-     group.append(note('已验证私有 PR · '+current.url),note('发送后可继续阅读。红点表示有新回答，橙点提示有任务需处理。断开后可从原任务继续接收。'),disconnect);
+     const info=elem('details','','relayOptions');
+     info.append(elem('summary','连接信息'),note(current.url),note('重新打开页面时，需再次输入令牌。'));
+     group.append(elem('span','私人问答已连接','online'),info,disconnect);
      return;
    }
-   group.append(note('选中原文后点「提问」，有回答时右下角会亮红点。点红点在副窗口看，无需返回原文。'));
-   const link=elem('a','在 GitHub 创建专用令牌 ↗');
-   link.href='https://github.com/settings/personal-access-tokens/new?name=Reader-QA&expires_in=30&pull_requests=write&contents=read';
-   link.target='_blank';link.rel='noreferrer noopener';link.style.color='var(--green)';
    const url=elem('input'),key=elem('input');
+   let previous='';
+   try{previous=localStorage.getItem(savedAddress)||''}catch{}
    if(suggestedPull&&format.test(suggestedPull))url.value=suggestedPull;
-   url.placeholder='https://github.com/…/…/pull/1';url.type='url';url.autocomplete='off';url.spellcheck=false;
-   key.placeholder='只填专用的细粒度令牌';key.type='password';key.autocomplete='off';key.spellcheck=false;
-   function field(title,input){const n=elem('label','','field');n.append(elem('h3',title),input);return n}
-   const button=elem('button','验证并连接','primary');button.type='button';
-   const help=elem('details','','original');
-   help.append(elem('summary','如何授权专用仓库'),note('先在 ChatGPT 中配置监听该 PR 的自动任务。令牌选择 Only select repositories，只选专用私有仓库。Pull requests 选 Read and write，Contents 选 Read-only。不要把令牌发给任何人。'),link);
-   group.append(note('连接仅验证 GitHub 访问。请先确认该私有 PR 已启用 ChatGPT 自动任务。'),
-     field('私有问答 PR 网址',url),field('GitHub 细粒度令牌',key),help,button,
-     note('仅在本页内存中持有令牌，刷新或关闭后需重新连接。只在可信的 Reader 页面输入。连接时不会发送已有草稿。'),
-     note('点发送后，选段和问题会写入私有 PR，回答保存为私有文件。删除本机任务不会删除 GitHub 上的记录。'));
+   else if(format.test(previous))url.value=previous;
+   url.placeholder='留空自动查找';url.type='url';url.autocomplete='off';url.spellcheck=false;
+   url.setAttribute('aria-label','私有问答 PR 网址');
+   key.placeholder='粘贴 GitHub 专用令牌';key.type='password';key.autocomplete='off';key.spellcheck=false;
+   key.setAttribute('aria-label','GitHub 令牌');
+   const link=elem('a','获取令牌 ↗');
+   link.href='https://github.com/settings/personal-access-tokens/new?name=Reader-QA&expires_in=30&pull_requests=write&contents=read';
+   link.target='_blank';link.rel='noreferrer noopener';
+   const help=elem('details','','relayOptions');
+   const addressField=elem('label','','field');
+   addressField.append(elem('span','私有问答 PR 网址'),url);
+   help.append(elem('summary','连接选项'),addressField,
+     note('在 GitHub 选择 Only select repositories，只授权私人问答仓库。Pull requests 选 Read and write，Contents 选 Read-only。'),
+     note('需要启用监听该 PR 的 ChatGPT 自动任务。仅在这里填写令牌，请勿发到聊天中。'));
+   const caption=pending?'连接并发送':'连接';
+   const button=elem('button',caption,'primary');button.type='button';
+   const line=elem('div','','keyRow');
+   line.append(key,button);
+   const controls=elem('div','','relayTools');
+   controls.append(link,help);
+   group.append(line,controls,note('令牌仅本页有效。发送的选段、问题和回答会保存在你的 GitHub 私有仓库。'));
+   key.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();button.click()}};
    button.onclick=async()=>{
      if(button.disabled)return;
-     button.disabled=true;button.textContent='正在验证私有 PR…';report('');
-     const address=url.value.trim(),secret=key.value.trim();key.value='';
+     if(!key.value.trim()){key.focus();report('请先粘贴专用令牌。');return}
+     button.disabled=true;button.textContent='连接中…';report('');
+     const address=url.value.trim(),secret=key.value.trim();key.value='';key.disabled=url.disabled=true;
      try{
        const next=await connect(address,secret,AbortSignal.timeout(35000));
        if(!slot.isConnected){next.cancel();return}
-       current?.cancel();current={cancel:next.cancel,url:address};
-       q.setProvider(next.provider);await complete();
+       current?.cancel();current={cancel:next.cancel,url:next.url};
+       try{localStorage.setItem(savedAddress,next.url)}catch{}
+       q.setProvider(next.provider);await complete(pending===true);
      }catch(e){report(e?.message||access)}
-     finally{button.disabled=false;button.textContent='验证并连接'}
+     finally{button.disabled=key.disabled=url.disabled=false;button.textContent=caption}
    };
  }
  window.addEventListener('reader-provider-mount',e=>mount(e.detail));

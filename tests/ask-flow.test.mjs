@@ -168,3 +168,33 @@ test('abandoned relay tasks stop with a non-billing warning and no automatic sen
   assert.doesNotMatch(t.error,/计费|扣费|收费/);
   assert.match(t.error,/只查询/);
 });
+test('standalone question requires no book, sends no other drafts, unlocks a private reply badge',async()=>{
+  const q=browser(),calls=[];
+  const previous=await q.add(sample,'ask','prior draft');
+  const ask={standalone:true,title:'Direct question',selection:'What is the slope at x = 3?'};
+  const id=await q.add(ask,'ask');
+  q.setProvider({id:'github:14#5',label:'private test',textOnly:true,request:async data=>{calls.push(data);return {text:'6'}}});
+  await tick();assert.equal(calls.length,0);
+  assert.equal(await q.retry(id),true);await tick();
+  assert.equal(calls.length,1);
+  assert.deepEqual({...calls[0]},{id,action:'ask',selection:ask.selection,instruction:''});
+  assert.equal((await q.task(previous)).state,'draft');
+  assert.equal((await q.task(id)).anchor.standalone,true);
+  assert.equal(indicators(await q.list()).dot,true);
+  await assert.rejects(q.add({...ask,selection:'github_pat_'+'X'.repeat(35)},'ask'),/密钥/);
+  assert.equal((await q.list()).length,2);
+});
+test('copy prompt skips optional blanks and respects user templates',()=>{
+  const html=read('index.html');
+  const block=html.match(/<script id="reader-question-prompt-script"[^>]*>([\s\S]+?)<\/script>/)[1];
+  const render=(template,values={})=>{
+    const window={},localStorage={getItem:()=>template?JSON.stringify({version:2,template}):null};
+    runInNewContext(block,{window,localStorage,clearTimeout});
+    return window.readerQuestionPrompt.build({sentence:'sample sentence',question:'Why?',limit:80,...values});
+  };
+  const compact=render(null);
+  assert.match(compact,/Why\?/);assert.match(compact,/sample sentence/);
+  assert.doesNotMatch(compact,/快写|小修补|草稿|{{/);
+  assert.match(render(null,{quickDraft:'x = 7'}),/快写\nx = 7/);
+  assert.equal(render('custom: {{question}} / {{quickDraft}}'),'custom: Why? / ');
+});
