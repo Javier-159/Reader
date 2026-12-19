@@ -1,7 +1,7 @@
 :host{color-scheme:light;--ink:#1e3531;--muted:#60746d;--deep:#155849;--green:#15735f;--pale:#edf5f1;--line:#dbe5df}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-#dock,#panel,#bar{position:fixed;z-index:2147483000;color:var(--ink);font:14px/1.55 "Segoe UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;text-align:left;letter-spacing:normal;text-indent:0;white-space:normal;word-break:normal;visibility:visible}
+#dock,#panel,#bar,#taskSignal{position:fixed;z-index:2147483000;color:var(--ink);font:14px/1.55 "Segoe UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;text-align:left;letter-spacing:normal;text-indent:0;white-space:normal;word-break:normal;visibility:visible}
 button,input,textarea{font:inherit;color:inherit;letter-spacing:inherit}
 button{cursor:pointer;background:transparent;border:0;padding:7px 10px;line-height:1.4;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:8px;white-space:nowrap}
 button:hover{background:var(--pale);color:var(--deep)}
@@ -13,8 +13,19 @@ svg{width:18px;height:18px;flex:none;display:block;pointer-events:none}
 #dock:hover{background:#104538}
 #dock.active:before{content:"";position:absolute;inset:-4px;border:2px solid #397c6944;border-top-color:#27755c;border-radius:50%;animation:spin 2s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-#dock.dot:after,.unread:after{content:"";background:#da6a35;width:8px;height:8px;border-radius:50%;display:inline-block}
-#dock.dot:after{position:absolute;right:0;top:0;border:2px solid #fff;width:9px;height:9px}
+#dock.dot:after,#dock.attention:after,.back.dot:after,.unread:after,.latest:before{content:"";background:#e32636;width:8px;height:8px;border-radius:50%;display:inline-block;flex:none}
+#dock.dot:after,#dock.attention:after,.back.dot:after{position:absolute;right:-2px;top:-2px;border:2px solid #fff;width:11px;height:11px;box-shadow:0 1px 2px #17332930}
+#dock.attention:after,.failed .unread:after{background:#cb781a}
+.back{position:relative}
+.back.dot:after{right:0;top:0;width:8px;height:8px}
+#taskSignal{right:max(108px,calc(env(safe-area-inset-right) + 56px));bottom:max(54px,env(safe-area-inset-bottom));max-width:calc(100vw - 120px);display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:9px 13px;background:#183f35;color:white;font-size:13px;line-height:1.6;border-radius:13px;box-shadow:0 3px 11px #112c2328;pointer-events:none}
+#taskSignal button{pointer-events:auto;color:#153b32;background:white;padding:4px 9px;border-radius:7px}
+#readerProviderSlot:empty{display:none}
+.draftCard{border:1px solid var(--line);border-radius:11px;background:#f6faf8;padding:14px;gap:10px}
+.original summary{font-size:13px;color:var(--green);cursor:pointer}
+.original[open] summary{margin-bottom:8px}
+.source{overscroll-behavior:contain}
+.nav{flex-wrap:wrap}
 #bar,#panel{background:white;border:1px solid #bdd0c8;box-shadow:0 10px 36px #20382e1a,0 2px 5px #20382e0c}
 #bar{width:min(396px,calc(100vw - 18px));padding:6px 7px;z-index:2147483001;border-radius:14px}
 #bar .row{gap:2px}
@@ -72,9 +83,13 @@ pre,code{font:13px/1.68 Consolas,"Microsoft YaHei",monospace;white-space:pre-wra
 .rule{height:1px;background:var(--line)}
 .muted{font-size:13px;color:var(--muted);line-height:1.75}
 #page p{overflow-wrap:anywhere}
-@media (max-width:600px){#panel{inset:5px;width:calc(100vw - 10px);max-height:calc(100dvh - 10px);border-radius:13px}#bar button{padding:7px}#bar input{font-size:14px}#dock{right:48px;bottom:65px;width:39px;height:39px}}
+@media (max-width:600px){#panel{inset:5px;width:calc(100vw - 10px);max-height:calc(100dvh - 10px);border-radius:13px}#bar button{padding:7px}#bar input{font-size:14px}#dock{right:48px;bottom:65px;width:39px;height:39px}#taskSignal{right:98px;bottom:62px;max-width:calc(100vw - 110px)}}
 @media(prefers-reduced-motion:reduce){#dock.active:before{animation:none}}
 
 #bar .formula{display:block;padding:3px 8px 6px;white-space:nowrap;overflow-x:auto;scrollbar-width:thin;font-size:13px;line-height:1.4;color:#22594d}
 #bar .formula[hidden]{display:none}
 #bar input:focus-visible{outline-offset:-1px}
+#bar button[aria-disabled="true"]{opacity:.48;cursor:not-allowed}
+.personalApi{border:1px solid var(--line);border-radius:10px;background:#f8faf9}
+.personalApi>summary{cursor:pointer;color:var(--deep);font-weight:550;padding:11px 13px;font-size:13px}
+.apiForm{display:grid;gap:13px;padding:4px 13px 15px}

@@ -38,6 +38,13 @@
  const shadow=host.attachShadow({mode:'open'}),style=el('link');
  style.rel='stylesheet';style.href='./inbox.css';
  const dock=btn('打开阅读任务',()=>openList(),'','inbox',true);dock.id='dock';
+ const signal=box('');signal.id='taskSignal';signal.hidden=true;signal.setAttribute('role','status');
+ let signalTimer;
+ function clearSignal(){clearTimeout(signalTimer);signal.hidden=true;signal.replaceChildren()}
+ function showSignal(message,extra){
+   clearSignal();signal.replaceChildren(message);if(extra)signal.append(extra);
+   signal.hidden=false;signalTimer=setTimeout(clearSignal,extra?8500:2400);
+ }
  const panel=el('aside'),page=box(''),head=row(),footer=box(''),notice=box('warn');
  panel.id='panel';panel.hidden=true;panel.setAttribute('aria-label','阅读任务副窗口');
  page.id='page';head.id='head';footer.id='footer';notice.id='notice';notice.hidden=true;notice.setAttribute('role','status');
@@ -49,12 +56,13 @@
  const more=btn('核对选区与润色',()=>{extra.hidden=!extra.hidden;position()},'','more',true);
  extra.append(preview,row(btn('润色对比',()=>submit('polish'),'outline'),space(),btn('取消',hideBar)));
  const latex=el('code','formula');latex.hidden=true;
- bar.append(latex,row(input,btn('提问',()=>submit('ask'),'primary','ask'),btn('画图',()=>submit('draw'),'','draw'),more),extra,barAlert);
- shadow.append(style,dock,panel,bar);
+ const draw=btn('画图',()=>submit('draw'),'','draw');
+ bar.append(latex,row(input,btn('提问',()=>submit('ask'),'primary','ask'),draw,more),extra,barAlert);
+ shadow.append(style,dock,signal,panel,bar);
  let tasks=[],selection=null,rect=null,view='list',detailId='',updateSequence=0;
  let lastPointer=null,selectionDelay,autoEnabled=false,autoTimer,submitting=false;
  const labels={ask:'提问',draw:'画图',expand:'展开推导',polish:'润色',quiz:'理解题',hint:'答题提示'};
- const states={draft:'本机草稿',queued:'排队中',running:'处理中',failed:'失败',done:'已完成'};
+ const states={draft:'待发送',queued:'排队中',running:'处理中',failed:'失败',done:'已完成'};
  const active=t=>t.state==='queued'||t.state==='running';
  const date=v=>new Date(v).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
  function mount(){
@@ -142,11 +150,17 @@
    const a=selection;if(!A.current(a))throw Error('选区已变化，请重新选择。');
    submitting=true;
    try{
-     const manual=!q.connected&&(action==='ask'||action==='draw');
      const id=await q.add(a,action,input.value.trim());
      if(selection===a){
        hideBar();getSelection()?.removeAllRanges();const tools=doc.getElementById('lyxFormulaSelection');if(tools)tools.hidden=true;
-       if(manual)await detail(id,await q.task(id));
+       const task=await q.task(id);
+       if(!task)return;
+       if(task.state==='draft'){
+         if(panel.hidden)showSignal('已留在本机，尚未发送',btn('连接 AI',()=>settings(id)));
+         else await detail(id,task);
+       }else if(active(task)){
+         if(panel.hidden)showSignal('已加入任务，完成后亮红点');
+       }else if(panel.hidden)showSignal(task.state==='failed'?'未能完成，请查看任务':'任务已有结果',btn('查看',()=>detail(id,task)));
      }
    }finally{submitting=false}
  }
@@ -154,19 +168,22 @@
    panel.hidden=true;dock.hidden=false;page.replaceChildren();view='list';detailId='';report('');
  }
  function frame(mode,title,back=openList){
-   view=mode;detailId='';panel.hidden=false;dock.hidden=true;hideBar();report('');
+   view=mode;detailId='';panel.hidden=false;dock.hidden=true;hideBar();clearSignal();report('');
    const h=el('strong','space',title);
    if(mode==='list')h.prepend(icon('inbox'));
-   head.replaceChildren(...(mode==='list'?[]:[btn('返回任务列表',back,'','back',true)]),h,
+   head.replaceChildren(...(mode==='list'?[]:[btn('返回任务列表',back,'back','back',true)]),h,
       btn('调整宽度',()=>panel.classList.toggle('wide'),'','wide',true),
-      btn('设置',settings,'','settings',true),btn('收起副窗口',close,'','close',true));
+      ...(mode==='settings'?[]:[btn('设置',settings,'','settings',true)]),btn('收起副窗口',close,'','close',true));
    page.replaceChildren();page.scrollTop=0;
-   footer.replaceChildren(...(q.connected?['仅发送选区与本次指令 · API 单独计费']:[btn('配置 AI 服务',settings),' · 当前只保留本地任务']),el('br'),
-     '关闭或刷新页面会中断等待。未确认的任务需手动重试。');
+   footer.hidden=mode==='settings';
+   footer.replaceChildren(...(q.connected?[[q.providerLabel||'个人后台',q.billing].filter(Boolean).join(' · ')]:[btn('连接 AI 服务',settings),' · 待发送任务仅存在本机']),el('br'),
+     '收起副窗口后可继续阅读。任务完成会亮红点，请保持网页打开。');
+   updateDock();
    if(q.error)report(q.error);
  }
  function meta(t){
-   return box('row meta '+t.state,el('b',t.unread?'unread':'',t.local?'本地理解题':labels[t.action]),el('span','',states[t.state]),space(),el('span','',date(t.created)));
+   const status=t.submitted&&t.state==='running'?'已提交，等待回答':states[t.state];
+   return box('row meta '+t.state,el('b',t.unread?'unread':'',t.local?'本地理解题':labels[t.action]),el('span','',status),space(),el('span','',date(t.created)));
  }
  function excerpt(a){return [a.title,a.section].filter(Boolean).join(' / ')}
  function openList(){frame('list','阅读任务');renderList()}
@@ -176,16 +193,31 @@
      n.replaceChildren(meta(t),el('span','excerpt',t.instruction||t.anchor.selection),el('span','sub ellipsis',excerpt(t.anchor)));return n;
    });
    if(!rows.length)rows.push(box('empty',icon('book'),el('h2','','读到哪里，问到哪里'),el('p','','选中正文或单击公式，点「提问」或「画图」。跨段落时可先开启「跨句／跨段选择」。')));
-   const counts=tasks.filter(t=>t.unread).length;
-   page.replaceChildren(box('nav',el('span','sub',counts?counts+' 条未读 · 共 '+tasks.length+' 条':tasks.length+' 条任务'),
+   const newest=tasks.filter(t=>t.unread&&t.state==='done').sort((a,b)=>b.at-a.at);
+   const summary=newest.length?btn('查看未读 · '+newest.length,()=>detail(newest[0].id),'latest'):el('span','sub',tasks.length+' 条任务');
+   page.replaceChildren(box('nav',summary,
      ...autoEnabled?[btn('暂停伴读',pauseAuto)]:[],btn('问我一题',quiz,'','book')),...rows);
    page.scrollTop=top;
+ }
+ function updateDock(){
+   const unread=tasks.filter(t=>t.unread&&t.state==='done').length;
+   const running=tasks.filter(active).length, drafts=tasks.filter(t=>t.state==='draft').length;
+   const error=q.error||tasks.some(t=>t.unread&&t.state==='failed');
+   dock.classList.toggle('active',!!running);
+   dock.classList.toggle('dot',!!unread);
+   dock.classList.toggle('attention',!unread&&!!(error||drafts));
+   const summary=[unread&&unread+' 条结果未读',running&&running+' 条处理中',drafts&&drafts+' 条待发送',error&&'有错误待查看'].filter(Boolean).join(' · ');
+   dock.title=summary||'打开阅读任务';
+   dock.setAttribute('aria-description',summary);
+   const back=head.querySelector('.back');
+   if(back){back.classList.toggle('dot',!!unread);back.title=summary||'返回任务列表'}
  }
  async function refresh(){
    const n=++updateSequence,rows=await q.list();if(n!==updateSequence)return;
    tasks=rows;
-   dock.classList.toggle('active',rows.some(active));
-   dock.classList.toggle('dot',!!q.error||rows.some(x=>x.unread));
+   draw.setAttribute('aria-disabled',String(q.textOnly));
+   draw.title=q.textOnly?'当前服务只支持文字和公式':'根据选区画图';
+   updateDock();
    if(panel.hidden)return;
    if(view==='list')renderList();
    if(view==='detail'){
@@ -194,47 +226,71 @@
      const status=page.querySelector('.meta');if(status)status.replaceWith(meta(t));
      const waiting=page.querySelector('.pending');
      if(waiting&&!active(t))waiting.replaceWith(btn('查看'+(t.state==='failed'?'失败原因':'结果'),()=>detail(t.id),'primary'));
+     const draft=page.querySelector('.draftCard');
+     if(draft){
+       if(t.state==='draft')draft.replaceWith(promptDraft(t));
+       else draft.replaceWith(btn('查看最新状态',()=>detail(t.id),'primary'));
+     }
    }
  }
  window.addEventListener('reader-tasks-changed',()=>refresh().catch(e=>report(e.message)));
  refresh().catch(e=>report(e.message));
- function settings(){
+ let suggestedPull='';
+ function providerSlot(){return shadow.getElementById('readerProviderSlot')}
+ function settings(requested){
+   const selected=typeof requested==='string'?requested:detailId;
    frame('settings','阅读助手设置');
+   const slot=box('');slot.id='readerProviderSlot';
+   const complete=async()=>{
+     if(!slot.isConnected)return;
+     const task=selected&&await q.task(selected);
+     if(!slot.isConnected)return;
+     if(task?.state==='draft'||task?.state==='failed')await detail(task.id,task);
+     else openList();
+   };
    const address=el('input'),token=el('input');
    address.type='url';address.placeholder='https://你的服务域名';address.value=q.origin;address.autocomplete='off';
    token.type='password';token.autocomplete='new-password';token.spellcheck=false;
-   token.placeholder=q.connected?'当前标签页已设置，修改时请重新填写':'只填专用口令，勿填 OpenAI 密钥';
-   page.append(box('main',el('h2','','连接个人后台'),
-     sub('只使用你控制的 HTTPS 服务。口令仅在这个标签页的会话内保存。OpenAI 密钥只在云端设置。'),
+   token.placeholder=q.connected&&!q.providerLabel?'当前标签页已设置，修改时请重新填写':'只填 Reader 专用口令';
+   const api=el('details','personalApi');
+   api.append(el('summary','','连接个人后台（API 单独计费）'),box('apiForm',
+     sub('连接自己的 HTTPS 服务。这里填写 Reader 专用口令，仅在本标签页保存。请勿填写 GitHub 令牌或 OpenAI 密钥。'),
      field('后台域名',address),field('Reader 访问口令',token),
-     box('actions',btn('保存设置',()=>{if(!address.value.trim()||!token.value.trim())throw Error('请同时填写后台域名和 Reader 访问口令。');q.configure(address.value.trim(),token.value.trim());openList()},'primary'),
-       btn('断开连接',()=>{q.configure('','');pauseAuto();openList()},'outline')),
+     box('actions',btn('保存设置',()=>{
+       if(!address.value.trim()||!token.value.trim())throw Error('请同时填写后台域名和 Reader 访问口令。');
+       q.configure(address.value.trim(),token.value.trim());
+       window.dispatchEvent(new Event('reader-personal-api-configured'));return complete();
+     },'primary'),...(q.providerLabel?[]:[btn('断开连接',()=>{q.configure('','');pauseAuto();openList()},'outline')]))));
+   page.append(box('main',slot,api,
+     sub('保存设置不会发出已存的问题。请打开待发送任务，确认选区后再发送。'),
      box('rule'),el('h3','','伴读'),sub('开启后，本机按当前可见内容为每小节准备一道理解题，只显示未读点。题目留在副窗口，点击提示或提交作答才发送所示内容。关闭页面后自动暂停。'),
      row(btn(autoEnabled?'暂停伴读':'开启本次伴读',()=>{if(autoEnabled)pauseAuto();else{autoEnabled=true;scheduleQuiz()}settings()},'outline')),
      box('rule'),el('h3','','隐私与存储'),
-     sub('仅向后台发送所选文字、指令、动作和随机请求编号。书名、位置、其他任务和原书保留在本机。后台为防重试重复收费，临时加密保存结果 1 小时。'),
+     sub('仅向后台发送所选文字、指令、动作和随机请求编号。书名、位置、其他任务和原书保留在本机。'),
      sub('任务历史单独保存在当前浏览器。书架完整备份包括已插入的图片，未插入的结果与任务列表不在其中。'),
      row(btn('本地资料与旧记录',()=>{close();window.Reader288?.sidebar('')},'outline'))));
+   window.dispatchEvent(new CustomEvent('reader-provider-mount',{detail:{slot,complete,suggestedPull,report:message=>{if(slot.isConnected)report(message)}}}));
+   if(!slot.hasChildNodes()){
+     api.open=true;
+     const watch=new MutationObserver(()=>{if(slot.hasChildNodes()){api.open=false;watch.disconnect()}});
+     watch.observe(slot,{childList:true});
+   }
  }
  function block(title,child){return box('field',el('h3','',title),child)}
  function promptDraft(t){
-   const draw=t.action==='draw',prompt=el('textarea');
-   const request=draw?'请根据下面的选区绘制一张清晰、准确的示意图，尽量少用文字。':
-     '请用中文解释下面的选区。优先给出思路和必要的前置知识，除非另有要求，省略冗长推导。';
-   prompt.value=[request,t.instruction&&'补充要求\n'+t.instruction,'原文选区\n'+t.anchor.selection].filter(Boolean).join('\n\n');
-   prompt.readOnly=true;prompt.rows=8;prompt.setAttribute('aria-label','待复制内容');
-   const copy=btn(draw?'复制画图指令':'复制问题',async n=>{
-     try{await navigator.clipboard.writeText(prompt.value);n.textContent='已复制'}
-     catch{prompt.focus();prompt.select();report('已选中内容，请按 Ctrl+C 或使用系统复制功能。')}
-   },'primary');
-   const open=btn('打开 ChatGPT',()=>window.open('https://chatgpt.com/','_blank','noopener,noreferrer'),'outline');
-   const draft=box('field',el('h3','','在 ChatGPT 中使用'),
-     sub('草稿只保存在本机。复制后请到 ChatGPT 粘贴并发送，回答留在 ChatGPT。'),
-     prompt,box('actions',copy,open));
-   if(q.connected)draft.append(btn('通过已连接的 API 发送（单独计费）',async()=>{
-     await q.retry(t.id);openList();
-   },'outline'));
-   return draft;
+   const connected=q.connected;
+   if(q.textOnly&&t.action==='draw')return box('draftCard field',el('h3','','画图任务尚未发送'),
+     sub('当前服务只支持文字和公式。请连接支持画图的服务后再发送。'),
+     row(btn('设置服务',()=>settings(t.id),'outline')));
+   const note=connected?[q.providerLabel||'个人后台',q.billing,'点发送后可继续阅读，完成后会亮红点。'].filter(Boolean).join(' · '):
+     '还没有连接 AI 服务。选区和问题已保留在本机，连接后请手动发送。';
+   const send=async()=>{
+     if(!await q.retry(t.id))throw Error('任务状态已变化，请返回列表查看。');
+     if(detailId===t.id){close();showSignal('已加入任务，完成后亮红点')}
+   };
+   return box('draftCard field',el('h3','','等待发送'),sub(note),
+     row(connected?btn(t.action==='ask'?'发送这条问题':'发送这条任务',send,'primary'):
+       btn('连接 AI 服务',()=>settings(t.id),'primary')));
  }
  async function detail(id,saved){
    const t=saved||tasks.find(x=>x.id===id);if(!t){openList();return}
@@ -243,19 +299,24 @@
    const body=box('main',meta(t),el('h2','',a.title),row(el('span','sub space',a.section),btn('定位原文',async()=>{
       await A.locate(a);report('');panel.classList.remove('wide');if(innerWidth<760)close();
    },'chip','pin')));
+   const source=block(t.action==='polish'?'原文':'原选区',el('div','source',a.selection));
+   if(t.state==='done'&&t.action!=='polish'){
+     const folded=el('details','original');folded.append(el('summary','','查看原选区'),source);
+     body.append(folded);
+   }else body.append(source);
+   if(t.instruction)body.append(block('本次指令',el('p','',t.instruction)));
    if(t.state==='draft')body.append(promptDraft(t));
-   else body.append(block(t.action==='polish'?'原文':'原选区',el('div','source',a.selection)),
-     block('本次指令',el('p','',t.instruction||'未补充指令')));
    page.append(body);
    if(active(t)){
      body.append(sub('你可以收起副窗口，继续阅读。'),box('pending'));return;
    }
-   if(t.unread)await q.mark(t.id);
    if(detailId!==id)return;
    const response=t.state==='draft'?null:await q.result(t.id);if(detailId!==id)return;
    if(t.state==='failed'){
      body.append(box('warn',t.error||'任务未完成。'));
-     if(t.retryable!==false)body.append(box('actions',btn('手动重试',async()=>{await q.retry(id);openList()},'primary'),btn('设置服务',settings,'outline')));
+     const sameService=q.connected&&(t.route?t.route===q.route:!q.textOnly);
+     if(!sameService&&t.route?.startsWith('github:'))body.append(sub('请连接这条任务原先使用的 GitHub 中继。'));
+     if(t.retryable!==false)body.append(box('actions',...(sameService?[btn(t.submitted?'继续查询回答':'手动重试',async()=>{await q.retry(id);openList()},'primary')]:[]),btn('设置服务',settings,'outline')));
    }
    if(response){
      const answer=box('answer');
@@ -301,6 +362,8 @@
      }
      if(response.text)actions.append(btn('复制',async n=>{await navigator.clipboard.writeText(response.text);n.textContent='已复制'},'outline'));
    }
+   // A collapsing panel or failure to load the answer must not consume the badge.
+   if(t.unread&&body.isConnected&&!panel.hidden&&!host.hidden&&!doc.hidden&&(response||t.state==='failed'))await q.mark(t.id);
    body.append(box('rule'),row(sub('仅删除本机任务，已插入的内容会保留。'),space(),btn('删除记录',n=>{
      n.replaceWith(btn('确认删除',async()=>{await q.remove(id);openList()},'outline'));
    })));
@@ -335,7 +398,17 @@
  doc.addEventListener('visibilitychange',scheduleQuiz);
  doc.addEventListener('reader:updated',scheduleQuiz);
  window.addEventListener('scroll',scheduleQuiz,{passive:true});
- window.ReaderTasks=Object.freeze({open:openList,close,settings});
+ window.ReaderTasks=Object.freeze({open:openList,close,settings,providerSlot});
+ function route(){
+   const hash=location.hash;
+   const preset=/^#ai=([a-z0-9][a-z0-9-]{0,38})\/([a-z0-9_-][a-z0-9_.-]{0,99})\/([1-9]\d{0,8})$/i.exec(hash);
+   if(!preset&&hash!=='#ai'&&hash!=='#questions')return;
+   if(preset)suggestedPull='https://github.com/'+preset[1]+'/'+preset[2]+'/pull/'+preset[3];
+   history.replaceState(history.state,'',location.pathname+location.search);
+   if(preset||hash==='#ai')settings();else openList();
+ }
+ window.addEventListener('hashchange',route);
+ Promise.resolve(window.readerStartup?.painted).then(route);
 // Untrusted responses never become HTML. Typeset individual bounded TeX fragments only.
 const forbidden=/\\(?:href|url|html[a-z]*|class|style|cssId|unicode|require|includegraphics|image|newcommand|renewcommand|providecommand|newenvironment|renewenvironment|let|gdef|edef|xdef|def|csname|expandafter|catcode|global|bbox|definecolor|colorbox|fcolorbox|input|include|openout|write|special|verb|label|tag|setOptions|reader[a-z]*|note)\b|(?:javascript|vbscript|data)\s*:|\^\^/i;
 let mq=Promise.resolve(),styleTick=0;

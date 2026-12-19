@@ -68,6 +68,8 @@ async def run():
             await pg.evaluate('readerStartup.afterShelf(()=>true)')
             await button('打开阅读任务')
             await button('设置')
+            if not await h.get_by_label('后台域名').is_visible():
+                await h.locator('details.personalApi > summary').click()
             await h.get_by_label('后台域名').fill(MOCK)
             await h.get_by_label('Reader 访问口令').fill(token)
             await button('保存设置')

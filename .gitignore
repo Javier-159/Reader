@@ -48,3 +48,8 @@
 !/tests/sw-speed.test.mjs
 !/tests/folder-backup.test.mjs
 !/tests/first-import.test.mjs
+!/docs/provider.js
+!/tests/github-relay.test.mjs
+!/tests/ask-flow.test.mjs
+!/tests/profile-repair.test.mjs
+!/tests/archive-repair.test.mjs

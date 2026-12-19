@@ -278,11 +278,250 @@
     window.addEventListener('hashchange', route);
   }
 
+  // A repair is a selective merge; no full restore or external destination is used.
+  const thinkingKey = 'independent-thinking-daily-v1';
+  function dayCounts(data, today) {
+    const days = new Map();
+    function take(d,n) {
+      if (!/^\d{4}-\d\d-\d\d$/.test(d) || d > today || !Number.isSafeInteger(n) || n < 0) return;
+      const t = Date.parse(d);
+      if (Number.isFinite(t) && new Date(t).toISOString().slice(0,10) === d) { if(n) days.set(d,n); else days.delete(d); }
+    }
+    for (const [d,n] of Object.entries(data?.history || {})) take(d,n);
+    if (data?.date && (data.count || days.has(data.date))) take(data.date,data.count);
+    return days;
+  }
+  function thinkingPlan(sources) {
+    const today = window.readerTaskClock.day(Date.now());
+    const raw = window.readerDurableMemory.externalValue(thinkingKey);
+    const local = readJSON(raw), here = dayCounts(local,today), incoming = new Map();
+    if (Array.isArray(local) || (local.history != null && (typeof local.history !== 'object' || Array.isArray(local.history)))) throw Error('本机推导记录格式异常，请保留存档。');
+    // A daily counter is a snapshot, not a list of new sessions. Never sum copies.
+    for (const source of sources) for (const [day,n] of dayCounts(source.thinking,today)) {
+      if (n > (incoming.get(day) || 0)) incoming.set(day,n);
+    }
+    const updates = [...incoming].filter(([d]) => !here.get(d));
+    return {here,updates,incoming,today};
+  }
+  async function applyThinking(plan) {
+    if (!plan.updates.length) return;
+    const count = await window.readerThinkingProgress.fillMissing(Object.fromEntries(plan.updates));
+    if (count !== plan.updates.length) throw Error('推导记录在检查后发生变化，请重新核对。');
+  }
+  function planRepair(sources) {
+    const ordered = [...sources].sort((a,b) => (b.savedAt||0)-(a.savedAt||0));
+    const covers = [], awards = Object.create(null), transfers = Object.create(null);
+    const localAwards = readJSON(window.readerDurableMemory.externalValue('VisualLexiconRewardsV2')).awards || {};
+    for (const s of ordered) {
+      for (const c of s.covers || []) covers.push(c);
+      if (s.wallet?.version !== 2) continue;
+      for (const [key,row] of Object.entries(s.wallet.awards || {})) {
+        if (!/^(active-focus|active-focus-short|review-focus):[a-zA-Z0-9_-]{1,100}$/.test(key) || Object.hasOwn(awards,key)) continue;
+        awards[key] = row;
+        if (!Object.hasOwn(localAwards,key) && s.wallet.focusTagTransfers?.[key]) transfers[key] = s.wallet.focusTagTransfers[key];
+      }
+    }
+    const wallet = {version:2,awards,focusTagTransfers:transfers};
+    const cover = window.readerCoverRepair.preview(covers);
+    const focus = window.readerFocusRepair.preview(wallet);
+    const thinking = thinkingPlan(ordered);
+    return {covers,wallet,cover,focus,thinking,possible:cover.add+focus.add+thinking.updates.length};
+  }
+  async function verifyProfileRepair(store, before, plan) {
+    if (!await store.manual(true)) throw Error('本机快照尚未写完，请稍后重新核对。');
+    const [after] = await store.profileVersions(await store.profileArchive(),true);
+    if (!before?.textHash || after.textHash !== before.textHash || after.books !== before.books)
+      throw Error('书目或章节与修复前不同，请保留修复前副本并检查。');
+    const images = new Map(after.covers.map(c=>[String(c.id),c.coverData]));
+    if (images.size !== before.covers.length + plan.cover.add ||
+        before.covers.some(c=>images.get(String(c.id)) !== c.coverData)) throw Error('封面复查不一致。');
+    const old = before.wallet?.awards || {}, awards = after.wallet?.awards || {};
+    const additions = Object.entries(awards).filter(([k,v])=>!Object.hasOwn(old,k) && v?.restoredFocus);
+    if (additions.length !== plan.focus.add ||
+        additions.some(([k,v])=>v.points !== 0 || plan.wallet.awards[k]?.focus?.startedAt !== v.focus?.startedAt) ||
+        Object.keys(old).some(k=>old[k]?.focus && canonical(old[k]) !== canonical(awards[k])))
+      throw Error('专注记录复查不一致。');
+    const days = dayCounts(after.thinking,plan.thinking.today);
+    if ([...new Map([...plan.thinking.here,...plan.thinking.updates])].some(([day,n])=>n && days.get(day)!==n))
+      throw Error('推导记录复查不一致。');
+  }
+  async function writeRepair(store, plan, tell) {
+    if (!store.getConnection().writable) throw Error('请等待本机保存就绪。');
+    const memory = window.readerDurableMemory;
+    const saved = await memory.saveAll();
+    if (saved.draftWarnings?.length || memory.health?.().pending) throw Error('仍有未保存的内容，请先完成保存。');
+    tell('正在保留并回读本机修复前副本…');
+    const blob = await store.reviewCurrent();
+    const copy = await store.saveRepairCopy(blob);
+    if (!copy?.size || copy.size !== blob.size) throw Error('无法保留修复前副本，未开始补回。');
+    const [before] = await store.profileVersions(copy,true);
+    if (!before?.textHash || before.books !== saved.books) throw Error('修复前副本未通过书目校验。');
+    tell('正在补回缺项，请勿关闭此页…');
+    if (plan.cover.add) await window.readerCoverRepair.apply(plan.covers,plan.cover);
+    if (plan.focus.add) await window.readerFocusRepair.apply(plan.wallet,plan.focus);
+    await applyThinking(plan.thinking);
+    await memory.saveAll();
+    if (plan.cover.add) store.noteKey('VisualLexiconReadingMemoryV1');
+    if (plan.focus.add) store.noteKey('VisualLexiconRewardsV2');
+    if (plan.thinking.updates.length) store.noteKey(thinkingKey);
+    tell('正在核对已写入的书目、章节、封面和记录…');
+    await verifyProfileRepair(store,before,plan);
+  }
+  function installRepair() {
+    const store = window.readerExternalStorage;
+    if (!store.profileVersions || !store.profileArchive || !store.saveRepairCopy || !store.lastRepairCopy) return;
+    const dialog = node('dialog');
+    dialog.id = 'readerRepairDialog';
+    dialog.setAttribute('aria-labelledby','readerRepairTitle');
+    dialog.style.cssText = 'box-sizing:border-box;width:min(650px,94vw);max-height:86vh;overflow:auto;background:white;color:#243f56;border:1px solid #d8e4ec;border-radius:17px;padding:22px;box-shadow:0 12px 56px #142e4940;font:14px/1.65 system-ui';
+    const title = node('h2','补回封面与专注'); title.id = 'readerRepairTitle';
+    title.style.cssText = 'font:600 19px/1.4 system-ui;margin:0 0 8px;color:inherit';
+    const status = node('div'); status.setAttribute('role','status');status.style.whiteSpace = 'pre-line';
+    const list = node('div'), controls = node('div'), summary = node('div'), result = node('div');
+    list.style.cssText = 'max-height:34vh;overflow-y:auto;overscroll-behavior:contain;margin-bottom:10px';
+    const picker = node('input'); picker.type = 'file'; picker.hidden = true; picker.accept = '.readerdata'; picker.multiple = true;
+    controls.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:14px';
+    summary.style.cssText = 'background:#edf5fa;padding:10px 12px;border-radius:9px;margin:10px 0;white-space:pre-line';
+    result.style.cssText = 'font-size:13px;color:#885819;overflow-wrap:anywhere;white-space:pre-line';
+    function btn(label, primary=false) {
+      const b = node('button',label); b.type = 'button';
+      b.style.cssText = 'font:500 14px/1.5 system-ui;cursor:pointer;border:0;padding:8px 12px;border-radius:8px;background:#eef3f7;color:#31495c';
+      if (primary) { b.style.background='#245e90'; b.style.color='#fff'; }
+      return b;
+    }
+    const select = btn('选择旧备份（可多选）'), save = btn('下载上次修复前副本'), apply = btn('确认补回',true), close = btn('关闭');
+    controls.append(select,save,close,apply);
+    dialog.append(title,node('div','只补缺失项，不替换书架或笔记，不重复计分。扫描和修复都在本机完成。'),summary,list,status,result,controls,picker);
+    document.body.append(dialog);
+    const start = btn('补回封面与专注');
+    start.id = 'readerRepairStart';start.className='calm-button';
+    start.style.cssText = 'width:100%;font:500 13px/1.4 system-ui;cursor:pointer;padding:7px 10px;border-radius:8px;background:#f5f9fc;color:#275175;border:1px solid #d7e2ed';
+    const mount = () => {
+      const host = get('readerShelfDeviceActions');
+      if (host && !host.contains(start)) host.append(start);
+    };
+    mount();document.addEventListener('reader:shelf-opened',mount);
+    let sources=[], plan=null, busy=false, writing=false, run=0;
+    const tell = message=>status.textContent=message;
+    function lock(value) {
+      busy=value;
+      select.disabled=apply.disabled=save.disabled=value;
+      list.inert=value;
+      close.disabled=writing;
+    }
+    const describe = p=>'封面 '+p.cover.add+' 张，专注 '+p.focus.add+' 条，3 分钟推导 '+p.thinking.updates.length+' 天';
+    function calculate() {
+      const picked = sources.filter(s=>s.check.checked);
+      plan = planRepair(picked);
+      const {cover,focus,thinking}=plan;
+      summary.textContent='本机现有封面 '+cover.current+' 张，专注 '+focus.current+' 条，推导 '+[...thinking.here.values()].filter(Boolean).length+' 天。\n可补回　'+describe(plan);
+      apply.hidden=!plan.possible;
+      const skip=cover.conflicts+focus.conflicts+cover.invalid+focus.invalid;
+      tell((plan.possible?'核对数量后点「确认补回」。':sources.length && !picked.length && sources.some(s=>s.possible)?'请选择要补回的版本。':'没有可补回的记录。请选旧版的其他完整 .readerdata 备份。')+
+        (skip?'\n已跳过 '+skip+' 项冲突、不匹配或无效记录。不同封面冲突时可只勾选一份来源。':''));
+    }
+    function draw() {
+      list.replaceChildren();
+      if(sources.length)list.append(node('small','勾选需要的版本。每行显示来源总数及单独可补数量，合并时去重。同一专注编号取较新记录，推导按天取最大值。'));
+      for (const s of sources) {
+        const line=node('label'), info=node('span'), check=node('input');
+        line.style.cssText='display:flex;align-items:flex-start;gap:9px;margin:5px 0;padding:7px 0;border-bottom:1px solid #e4edf4;overflow-wrap:anywhere;cursor:pointer';
+        check.type='checkbox';check.checked=s.selected;check.style.cssText='width:16px;height:16px;margin:3px 0;flex:none';
+        s.check=check;
+        check.onchange=()=>{s.selected=check.checked;calculate();};
+        info.append(node('strong',s.name),node('br'),node('small',s.label));
+        line.append(check,info);list.append(line);
+      }
+      calculate();
+    }
+    const reset=()=>{run++;plan=null;sources=[];list.replaceChildren();lock(false);};
+    dialog.oncancel=e=>{if(writing)e.preventDefault();};
+    dialog.onclose=reset;close.onclick=()=>dialog.close();
+    async function scan(files) {
+      if (busy || writing) return;
+      const job=++run;
+      lock(true);apply.hidden=true;summary.textContent='正在核对本机书架…';
+      tell('只读检查中，尚未写入。');result.textContent='';
+      const problems=[];
+      const add=(prefix,rows)=>{
+        for(const raw of rows) {
+          const s={...raw,name:prefix+raw.name};
+          const p=planRepair([s]);
+          const total='封面 '+p.cover.incoming+' 张，专注 '+p.focus.incoming+' 条，推导 '+p.thinking.incoming.size+' 天';
+          if (!p.possible && !p.cover.incoming && !p.focus.incoming && !p.thinking.incoming.size && !p.focus.invalid && !p.cover.invalid) continue;
+          const details=(p.focus.invalid||p.cover.invalid)?' · '+(p.focus.invalid+p.cover.invalid)+' 项无效':'';
+          sources.push({...s,possible:p.possible,selected:Boolean(p.possible),label:date(s.savedAt)+' · '+total+'。可补 '+describe(p)+details+
+            (p.focus.latest?'。最近专注 '+date(p.focus.latest):'')});
+        }
+      };
+      try {
+        await window.readerDurableMemory.ready;
+        if (!window.readerMemoryLoaded) await new Promise(resolve=>document.addEventListener('reader:memory-loaded',resolve,{once:true}));
+        await store.ready();
+        if(job!==run)return;
+        save.hidden=!(await store.lastRepairCopy());
+        if(job!==run)return;
+        if (files) {
+          for(const f of files) {
+            tell('正在本机检查 '+f.name+' 及历史版本…');
+            const n=sources.length;
+            try { const rows=await store.profileVersions(f);if(job!==run)return;add(f.name+' · ',rows);if(n===sources.length)problems.push(f.name+' 未找到封面、专注或推导记录。'); }
+            catch(e){problems.push(f.name+' · '+e.message);}
+          }
+        } else {
+          try{const rows=await window.readerCoverRepair.local();if(job!==run)return;add('本机 · ',rows);}catch(e){problems.push(e.message);}
+          try{const blob=await store.profileArchive();if(blob?.size){const rows=await store.profileVersions(blob);if(job!==run)return;add('网页快照 · ',rows);}}catch(e){problems.push(e.message);}
+        }
+        if(job!==run)return;
+        result.textContent=problems.join('\n');draw();
+      } catch(e) {
+        if(job===run){plan=null;apply.hidden=true;summary.textContent='未完成检查';tell(e.message);}
+      } finally {if(job===run)lock(false);}
+    }
+    function open() {
+      if (dialog.open)return;
+      reset();dialog.showModal();void scan();
+    }
+    start.onclick=open;
+    function route() {
+      if (location.hash!=='#repair')return;
+      history.replaceState(history.state,'',location.pathname+location.search); open();
+    }
+    Promise.resolve(window.readerStartup?.painted).then(route);
+    window.addEventListener('hashchange',route);
+    select.onclick=()=>picker.click();
+    picker.onchange=()=>{const files=[...picker.files];picker.value='';if(files.length)void scan(files);};
+    save.onclick=async()=>{
+      try {
+        const blob=await store.lastRepairCopy();
+        if(!blob)throw Error('没有可下载的修复前副本。');
+        const link=node('a');link.href=URL.createObjectURL(blob);link.download='Reader-Before-Repair.readerdata';link.click();
+        setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+      }catch(e){tell(e.message);}
+    };
+    apply.onclick=async()=>{
+      if(!plan?.possible || busy || writing)return;
+      if(!confirm('确认只补回'+describe(plan)+'？\n请先关闭其他 Reader 标签页。会保留本次修复前的本机副本。若要保留上次的副本，请先取消并下载。'))return;
+      writing=true;lock(true);
+      const selected=plan;
+      const perform=()=>writeRepair(store,selected,tell);
+      try{
+        if(navigator.locks?.request)await navigator.locks.request('reader:profile-repair',perform);else await perform();
+        summary.textContent='补回并复查完成　'+describe(selected);
+        tell('原文件已保留。请抽查书架封面与专注日历。');
+      }catch(e){summary.textContent='未完成全部修复或复查';tell(e.message+'\n部分项目可能已补回。请保留原件并重新检查。');}
+      finally{
+        writing=false;reset();result.textContent='';save.hidden=false;apply.hidden=true;
+      }
+    };
+  }
+
   function install() {
     const panel = get('readerStoragePanel');
     const action = get('readerInspectBackup');
     if (!panel || !action || !window.readerExternalStorage?.reviewCopy) return false;
     if (get('readerAuditOpen')) return true;
+    if (window.readerExternalStorage.getConnection?.().mode === 'browser') installRepair();
     if (window.readerExternalStorage.importEmpty && window.readerExternalStorage.getConnection().mode === 'browser') installFirstImport();
     const button = node('button', '核对迁移');
     button.id = 'readerAuditOpen';
