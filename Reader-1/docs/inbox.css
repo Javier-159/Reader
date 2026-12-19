@@ -1,0 +1,80 @@
+:host{color-scheme:light;--ink:#1e3531;--muted:#60746d;--deep:#155849;--green:#15735f;--pale:#edf5f1;--line:#dbe5df}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+#dock,#panel,#bar{position:fixed;z-index:2147483000;color:var(--ink);font:14px/1.55 "Segoe UI","Microsoft YaHei","PingFang SC",system-ui,sans-serif;text-align:left;letter-spacing:normal;text-indent:0;white-space:normal;word-break:normal;visibility:visible}
+button,input,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+button{cursor:pointer;background:transparent;border:0;padding:7px 10px;line-height:1.4;display:inline-flex;align-items:center;justify-content:center;gap:6px;border-radius:8px;white-space:nowrap}
+button:hover{background:var(--pale);color:var(--deep)}
+button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:2px solid #328372;outline-offset:2px}
+svg{width:18px;height:18px;flex:none;display:block;pointer-events:none}
+#dock{right:max(54px,env(safe-area-inset-right));bottom:max(54px,env(safe-area-inset-bottom));width:43px;height:43px;border-radius:50%;background:var(--deep);color:white;box-shadow:0 3px 11px #112c2340;border:1px solid #fff9}
+#dock svg{width:22px;height:22px}
+#dock:hover{background:#104538}
+#dock.active:before{content:"";position:absolute;inset:-4px;border:2px solid #397c6944;border-top-color:#27755c;border-radius:50%;animation:spin 2s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+#dock.dot:after,.unread:after{content:"";background:#da6a35;width:8px;height:8px;border-radius:50%;display:inline-block}
+#dock.dot:after{position:absolute;right:0;top:0;border:2px solid #fff;width:9px;height:9px}
+#bar,#panel{background:white;border:1px solid #bdd0c8;box-shadow:0 10px 36px #20382e1a,0 2px 5px #20382e0c}
+#bar{width:min(396px,calc(100vw - 18px));padding:6px 7px;z-index:2147483001;border-radius:14px}
+#bar .row{gap:2px}
+#bar input{background:#f3f6f4;border:none;border-radius:8px;padding:8px 10px;width:100%;min-width:72px;font-size:13px}
+#bar button{padding:8px 9px;font-weight:560;font-size:13px}
+#bar #extra{border-top:1px solid var(--line);margin-top:7px;padding:7px}
+#extra pre{white-space:pre-wrap;font-size:13px;margin:0 0 8px;max-height:120px;overflow:auto}
+#panel{right:12px;top:12px;bottom:12px;max-height:calc(100dvh - 24px);width:min(420px,calc(100vw - 24px));border-radius:18px;display:flex;flex-direction:column;overflow:hidden}
+#panel.wide{width:min(715px,calc(100vw - 24px))}
+#head{padding:15px 15px 12px 18px;border-bottom:1px solid var(--line)}
+#head strong{font-size:17px;font-weight:650;display:flex;gap:9px;align-items:center;color:var(--deep)}
+#head button{color:var(--muted);padding:7px}
+#head button:hover{color:var(--deep)}
+#page{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#b6c8c0 transparent}
+.main{padding:17px 20px 24px;display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}
+.nav,.row{display:flex;gap:8px;align-items:center}
+.nav{padding:13px 16px 12px;justify-content:space-between}
+.nav button,.chip{color:var(--green);font-size:13px;background:#edf5f1}
+.space{flex:1;min-width:0}
+.sub,.meta,small,#footer{color:var(--muted);font-size:12px}
+.meta{font-variant-numeric:tabular-nums;gap:6px}
+.meta b{font-weight:550;font-size:13px;color:var(--green)}
+.meta.failed b,.warn{color:#a6452c}
+.warn{border-radius:9px;padding:11px 13px;background:#fff3ed;font-size:13px}
+#notice{margin:0 15px 10px}
+#footer{padding:12px 18px;border-top:1px solid var(--line);background:#f8faf9;line-height:1.65}
+#footer button{font-size:12px;padding:0;color:var(--deep);text-decoration:underline;text-underline-offset:3px}
+h2,h3,p,pre{margin:0}
+h2{font-size:18px;line-height:1.52;font-weight:650}
+h3{font-size:14px;line-height:1.6;font-weight:650}
+pre,code{font:13px/1.68 Consolas,"Microsoft YaHei",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.source,.edit,.answer pre{background:#f3f6f4;border-radius:10px;padding:13px;line-height:1.8;overflow-wrap:anywhere}
+.source{max-height:200px;overflow:auto;white-space:pre-wrap;border-left:3px solid #99b6a8;border-radius:1px 9px 9px 1px}
+.edit{background:#edf7f0;color:#134c3c;white-space:pre-wrap}
+.answer{white-space:pre-wrap;line-height:1.9;font-size:15px;overflow-wrap:anywhere;user-select:text}
+.answer img{display:block;width:100%;border:1px solid var(--line);border-radius:10px;background:white}
+.answer .ar-mdtitle{font-size:16px;font-weight:650}
+.answer .ar-math-display{display:block;overflow-x:auto;max-width:100%}
+.answer .ar-math{display:inline-block;max-width:100%;overflow-x:auto;vertical-align:middle}
+.item{display:grid;justify-content:stretch;text-align:left;grid-template-columns:minmax(0,1fr);width:100%;border-top:1px solid #e7ede9;gap:7px;padding:15px 20px;border-radius:0;white-space:normal}
+.item:hover{background:#f5f9f7}
+.ellipsis{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.excerpt{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.65;overflow-wrap:anywhere}
+.unread{display:inline-flex;align-items:center;gap:7px}
+.empty{margin:12vh auto 0;max-width:286px;color:var(--muted);line-height:1.85;text-align:center;padding:0 16px}
+.empty svg{margin:0 auto 16px;color:#5b8372;width:42px;height:42px}
+.empty h2{color:var(--ink);margin-bottom:8px}
+.primary{background:var(--deep);color:white}
+.primary:hover{background:#10483b;color:white}
+.outline{border:1px solid #c9d9d2;color:var(--deep)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.actions button{font-size:13px;padding:9px 12px}
+.field{display:grid;gap:6px;min-width:0;overflow-wrap:anywhere}
+.field input,.field textarea{min-width:0;width:100%;border:1px solid #c9d9d2;padding:10px 11px;border-radius:9px;background:white;resize:vertical;font-size:14px}
+.rule{height:1px;background:var(--line)}
+.muted{font-size:13px;color:var(--muted);line-height:1.75}
+#page p{overflow-wrap:anywhere}
+@media (max-width:600px){#panel{inset:5px;width:calc(100vw - 10px);max-height:calc(100dvh - 10px);border-radius:13px}#bar button{padding:7px}#bar input{font-size:14px}#dock{right:48px;bottom:65px;width:39px;height:39px}}
+@media(prefers-reduced-motion:reduce){#dock.active:before{animation:none}}
+
+#bar .formula{display:block;padding:3px 8px 6px;white-space:nowrap;overflow-x:auto;scrollbar-width:thin;font-size:13px;line-height:1.4;color:#22594d}
+#bar .formula[hidden]{display:none}
+#bar input:focus-visible{outline-offset:-1px}

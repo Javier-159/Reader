@@ -1,0 +1,22 @@
+name = "reader-assistant"
+main = "worker.mjs"
+compatibility_date = "2026-06-01"
+workers_dev = true
+preview_urls = false
+
+[vars]
+# Origin only. Replace this value before deploying. Do not append /Reader/.
+READER_ORIGIN = "https://your-account.example.invalid"
+TEXT_MODEL = "gpt-6.1-terra"
+IMAGE_MODEL = "gpt-image-2.5-flare"
+
+[observability]
+enabled = false
+
+[[durable_objects.bindings]]
+name = "TASKS"
+class_name = "ReaderTasks"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ReaderTasks"]

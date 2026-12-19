@@ -1,0 +1,7 @@
+/* The book, formula controls and reading shortcuts stay in the v288 document. */
+html body #readerGPTDock {display:none!important}
+html body #freeReaderSelectBtn {right:74px}
+html body #readerTasksHost {display:contents!important;visibility:visible!important}
+@media print{html body #readerTasksHost{display:none!important}}
+html body #readerTasksHost[hidden]{display:none!important}
+::highlight(reader-task-choice){background:#afd9ca8c;color:inherit}
