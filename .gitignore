@@ -47,3 +47,4 @@
 !/docs/rhyme-data.js
 !/tests/sw-speed.test.mjs
 !/tests/folder-backup.test.mjs
+!/tests/first-import.test.mjs

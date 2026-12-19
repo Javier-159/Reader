@@ -1,4 +1,4 @@
-/* Read-only migration review. Reuse the original Reader archive worker and folder writer. */
+/* Read-only review plus a separate, confirmed first import using the existing archive worker. */
 (() => {
   'use strict';
   if (window !== window.top || new URLSearchParams(location.search).has('externalDataRecovery')) return;
@@ -30,7 +30,7 @@
     return parsed;
   }
   async function inspect(blob) {
-    const {books, assets, savedAt, reviewValues: values} = await window.readerExternalStorage.reviewCopy(blob);
+    const {books, assets, savedAt, revision, reviewValues: values} = await window.readerExternalStorage.reviewCopy(blob);
     if (!values) throw Error('页面版本不一致，请保存后关闭所有 Reader 窗口，再打开原网址。');
     const rows = Object.fromEntries(groups.map(([id]) => [id, new Map()]));
     const referenced = new Set();
@@ -98,7 +98,7 @@
       }
     }
     if (referenced.size) alerts.push('正文引用的 ' + referenced.size + ' 张插图缺少附件，请保留原文件。');
-    return {rows, latest, lastFocus, savedAt, alerts};
+    return {rows, latest, lastFocus, savedAt, alerts, revision};
   }
   function report(from, local, name) {
     const result = node('section');
@@ -152,11 +152,138 @@
     result.append(node('div', '仅核对当前版本中已保存的记录。外部链接、视频源文件和文件夹权限需另行检查。'));
     return result;
   }
+  // Keep only grouped counts and digests in this tab across the restore navigation.
+  async function receipt(data) {
+    const entries = await Promise.all(groups.map(async ([id]) => {
+      const list = Array.from(data.rows[id], ([key, row]) => [key, row.signature]);
+      list.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+      return [id, {count: list.length, hash: await digest(list)}];
+    }));
+    return Object.fromEntries(entries);
+  }
+  function totals(data) {
+    const r = data.rows;
+    return '书目 ' + r.shelf.size + ' 本　封面 ' + r.covers.size + ' 张\n专注 ' + r.focus.size +
+      ' 条　笔记、问题与归纳 ' + r.notes.size + ' 条\n阅读位置 ' + r.progress.size + ' 处　正文插图 ' + r.figures.size + ' 张';
+  }
+  async function checkLocal(safety) {
+    const current = await inspect(safety);
+    const read = key => readJSON(window.readerDurableMemory.externalValue(key));
+    const wallet = read('VisualLexiconRewardsV2'), plans = read('VisualLexiconDailyPlanV1');
+    const items = [wallet.awards, wallet.redemptions, read('VisualLexiconReaderCoinsV1').entries, plans.plans, plans.weeklyPlans];
+    if (groups.some(([id]) => current.rows[id].size) || items.some(v => v && Object.keys(v).length))
+      throw Error('网页版已有记录。为防止覆盖，请先在「文件夹备份」下载本机数据文件，再用「核对迁移」比较。');
+  }
+  function installFirstImport() {
+    const store = window.readerExternalStorage;
+    const dialog = node('dialog');
+    dialog.id = 'readerFirstImportDialog';
+    dialog.setAttribute('aria-labelledby', 'readerFirstImportTitle');
+    dialog.style.cssText = 'width:min(420px,89vw);max-height:85vh;box-sizing:border-box;border:1px solid #d8e4ec;border-radius:17px;padding:24px;background:#fff;color:#243f56;box-shadow:0 12px 56px #142e4940;font:14px/1.7 system-ui';
+    const title = node('h2', '从备份导入');
+    title.id = 'readerFirstImportTitle';
+    title.style.cssText = 'margin:0 0 10px;font:600 19px/1.4 system-ui;color:inherit';
+    const status = node('div');
+    status.setAttribute('role', 'status');
+    status.style.cssText = 'white-space:pre-line;overflow-wrap:anywhere';
+    const picker = node('input');
+    picker.type = 'file'; picker.accept = '.readerdata'; picker.hidden = true;
+    const actions = node('div');
+    actions.style.cssText = 'margin-top:18px;display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap';
+    const choose = node('button', '选择备份文件'), close = node('button', '返回书架');
+    for (const b of [close, choose]) {
+      b.type = 'button';
+      b.style.cssText = 'font:500 14px/1.5 system-ui;cursor:pointer;padding:9px 16px;border-radius:9px;border:0;background:#eff4f7;color:#26455f';
+    }
+    choose.style.background = '#245e90'; choose.style.color = '#fff';
+    actions.append(close, choose); dialog.append(title, status, picker, actions); document.body.append(dialog);
+    let busy = false;
+    const show = (heading, message, canPick) => {
+      title.textContent = heading;
+      status.textContent = message;
+      choose.hidden = !canPick; choose.style.display = canPick ? '' : 'none';
+      close.disabled = busy;
+      if (!dialog.open) dialog.showModal();
+    };
+    const ready = async () => {
+      await window.readerDurableMemory.ready;
+      if (!window.readerMemoryLoaded) await new Promise(resolve => document.addEventListener('reader:memory-loaded', resolve, {once: true}));
+      await store.ready();
+      if (!store.getConnection().writable) throw Error('本机快照尚未就绪。请检查「文件夹备份」里的保存状态。');
+    };
+    const open = autoPick => {
+      if (busy) return;
+      show('从备份导入', '选择一份完整的 .readerdata 存档，无需重新导出。文件只在本机读取。\n\n先核对书目、封面、专注和笔记数量，确认后再导入空书架。', true);
+      if (autoPick) picker.click();
+    };
+    close.onclick = () => dialog.close();
+    dialog.oncancel = e => { if (busy) e.preventDefault(); };
+    choose.onclick = () => picker.click();
+    picker.onchange = async () => {
+      const file = picker.files[0]; picker.value = '';
+      if (busy || !file || !dialog.open) return;
+      busy = true;
+      show('正在核对备份', '正在本机读取存档，请保持页面打开。', false);
+      try {
+        await ready();
+        const from = await inspect(file);
+        if (!from.rows.shelf.size) throw Error('这份存档的当前版本没有书目，请换一份完整备份。');
+        const summary = [file.name + ' · ' + date(from.savedAt), totals(from),
+          from.lastFocus && '最近专注　' + date(from.lastFocus),
+          from.latest && '最近笔记　' + date(from.latest.at),
+          ...from.alerts.slice(0, 3), '若数量偏少或日期不对，请取消并换一份备份。'].filter(Boolean).join('\n');
+        const expected = await receipt(from);
+        status.textContent = '正在保护本机记录。请核对确认框中的数量和时间。';
+        const accepted = await store.importEmpty(file, {
+          revision: from.revision, summary, checkLocal, receipt: expected, active: () => dialog.open
+        });
+        if (accepted) { status.textContent = '正在导入，页面将自动重载并核对。'; return; }
+        busy = false;
+        show('已取消导入', '原存档和当前书架均保留。', true);
+      } catch (error) {
+        busy = false;
+        show('未导入', error.message + '\n原文件未改动。', true);
+      }
+    };
+    window.readerFirstImport = () => open(true);
+    async function route() {
+      if (busy || !['#import', '#reader-import-check'].includes(location.hash)) return;
+      const verify = location.hash === '#reader-import-check';
+      history.replaceState(history.state, '', location.pathname + location.search);
+      if (!verify) { open(false); return; }
+      busy = true;
+      show('正在复查', '正在比对恢复后的书架与导入前记录的原件摘要。', false);
+      try {
+        const expected = JSON.parse(sessionStorage.getItem('reader-first-import-v1'));
+        if (!expected?.shelf?.count) throw Error('未找到原件摘要。');
+        await ready();
+        const local = await inspect(await store.reviewCurrent()), actual = await receipt(local);
+        const diff = groups.filter(([id]) => expected[id]?.hash !== actual[id].hash).map(([id,label]) => {
+          const a = expected[id]?.count, b = actual[id].count;
+          return label + (a === b ? '（数量相同，内容有变化）' : '（原件 ' + a + '，本机 ' + b + '）');
+        });
+        const checks = [...diff, ...local.alerts];
+        busy = false;
+        show(checks.length ? '已导入，请检查差异' : '已导入，所列记录一致',
+          totals(local) + '\n\n' + (checks.length ? '请保留原件，使用「核对迁移」检查以下项目。\n' + checks.join('、') :
+          '请抽查最近的笔记、专注时间与封面。原文件已保留。'), false);
+      } catch (error) {
+        busy = false;
+        show('自动复查未完成', error.message + '\n请保留原文件，使用「文件夹备份 → 核对迁移」复查，先别重复导入。', false);
+      } finally {
+        try { sessionStorage.removeItem('reader-first-import-v1'); } catch {}
+      }
+    }
+    Promise.resolve(window.readerStartup?.painted).then(route);
+    window.addEventListener('hashchange', route);
+  }
+
   function install() {
     const panel = get('readerStoragePanel');
     const action = get('readerInspectBackup');
     if (!panel || !action || !window.readerExternalStorage?.reviewCopy) return false;
     if (get('readerAuditOpen')) return true;
+    if (window.readerExternalStorage.importEmpty && window.readerExternalStorage.getConnection().mode === 'browser') installFirstImport();
     const button = node('button', '核对迁移');
     button.id = 'readerAuditOpen';
     button.type = 'button';

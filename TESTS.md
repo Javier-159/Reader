@@ -21,6 +21,8 @@
 - 离线缓存测试覆盖首次加载、原缓存迁移、新版资源不完整时继续使用原版、标签页关闭后更新及损坏资源修复。
 - 在浏览器中用示例公式检查了本机提问草稿和编辑入口。未使用真实账户发送任何请求。
 
+- 新增导入测试覆盖已存在本机数据、用户取消、文件版本变化、导入前保护、重载后的记录比对和录音重新保存。只测试合成数据。
+
 ## 尚需线上验收
 
 - 没有以本地测试代替 GitHub 实际建库、Pages 发布、Cloudflare 正式部署或 OpenAI 模型调用。提示与画图的实测只验证请求路径、指令控制和结果展示。真实模型的回答质量、图片符号准确度、耗时及费用均需另测。
@@ -33,7 +35,7 @@
 
 ~~~sh
 python release.py --check
-node --test backend/service.test.mjs tests/sw-speed.test.mjs tests/folder-backup.test.mjs
+node --test backend/service.test.mjs tests/*.test.mjs
 python tests/regression.py
 python tests/integration.py
 ~~~
