@@ -3,7 +3,7 @@ from pathlib import Path
 import hashlib, json, re, base64, gzip, sys
 base=Path(__file__).resolve().parent
 folder=base/'docs' if (base/'docs').is_dir() else base/'web'
-assets=('index.html','reader.html','fonts.bin','export.b64','assistant.js','tasks.css','inbox.css','anchors.js','queue.js','tasks.js','backup.js')
+assets=('index.html','reader.html','fonts.bin','export.b64','mathjax.js','mathlive.js','assistant.js','tasks.css','inbox.css','anchors.js','queue.js','tasks.js','backup.js')
 assert set(p.name for p in folder.iterdir()) == set(assets)|{'reader-sw.js','.nojekyll'}, 'Review extra files before release'
 for src in [(folder/'index.html').read_text(encoding='utf8'),gzip.decompress(base64.b64decode((folder/'export.b64').read_bytes())).decode()]:
     for name in ('reader-data-snapshot','reader-direct-space'):
